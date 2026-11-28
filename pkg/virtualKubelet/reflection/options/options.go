@@ -15,6 +15,8 @@
 package options
 
 import (
+	"time"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
@@ -100,6 +102,12 @@ type NamespacedOpts struct {
 
 	ForgingOpts    *forge.ForgingOpts
 	ReflectionType offloadingv1beta1.ReflectionType
+
+	// StopCh closes when the namespace reflection stops. Custom resource informers
+	// run on their own and use this channel instead of the shared dynamic factory.
+	StopCh <-chan struct{}
+	// InformerResyncPeriod is the resync period for custom resource informers.
+	InformerResyncPeriod time.Duration
 }
 
 // NewNamespaced returns a new NamespacedOpts object.
@@ -178,6 +186,18 @@ func (ro *NamespacedOpts) WithForgingOpts(opts *forge.ForgingOpts) *NamespacedOp
 // WithReflectionType configures the reflection type of the NamespacedOpts.
 func (ro *NamespacedOpts) WithReflectionType(reflectionType offloadingv1beta1.ReflectionType) *NamespacedOpts {
 	ro.ReflectionType = reflectionType
+	return ro
+}
+
+// WithStopCh configures the channel closed when namespace reflection stops.
+func (ro *NamespacedOpts) WithStopCh(stopCh <-chan struct{}) *NamespacedOpts {
+	ro.StopCh = stopCh
+	return ro
+}
+
+// WithInformerResyncPeriod configures the resync period of custom resource informers.
+func (ro *NamespacedOpts) WithInformerResyncPeriod(period time.Duration) *NamespacedOpts {
+	ro.InformerResyncPeriod = period
 	return ro
 }
 
