@@ -198,14 +198,11 @@ func NewLiqoProvider(ctx context.Context, cfg *InitConfig, eb record.EventBroadc
 			klog.Warningf("Skipping custom resource reflector for %s: CRD not found in the remote cluster", gvr)
 			continue
 		}
-		allowed, err := custom.ListAllowed(ctx, remoteClient, gvr)
-		if err != nil {
-			return nil, errors.Wrapf(err, "failed to check list permission for custom resource %s on the remote cluster", gvr)
-		}
-		if !allowed {
-			klog.Warningf("Skipping custom resource reflector for %s: list is not allowed on the remote cluster", gvr)
-			continue
-		}
+		// Do not preflight with a cluster-wide SelfSubjectAccessReview. Liqo grants
+		// this identity through a RoleBinding in each offloaded namespace, and a
+		// review with an empty namespace returns Allowed=false for those rules.
+		// A list that is forbidden in one namespace is skipped by that namespace's
+		// informer and does not block the other resources.
 		// The status sync is performed only when explicitly requested, and only if the
 		// CRD exposes the status subresource (probed once through API discovery).
 		statusSyncEnabled := cr.StatusSync && statusSubresource
