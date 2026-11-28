@@ -45,6 +45,9 @@ type NamespacedGVRReflector struct {
 
 	gvr schema.GroupVersionResource
 
+	localInformer  *namespaceGVRInformer
+	remoteInformer *namespaceGVRInformer
+
 	localLister  cache.GenericNamespaceLister
 	remoteLister cache.GenericNamespaceLister
 
@@ -63,29 +66,49 @@ type NamespacedGVRReflector struct {
 // when false, the status sync is skipped.
 func NewNamespacedGVRReflector(gvr schema.GroupVersionResource, statusSyncEnabled bool) func(*options.NamespacedOpts) manager.NamespacedReflector {
 	return func(opts *options.NamespacedOpts) manager.NamespacedReflector {
-		localInformer := opts.LocalDynamicFactory.ForResource(gvr)
-		remoteInformer := opts.RemoteDynamicFactory.ForResource(gvr)
+		if opts.StopCh == nil {
+			panic(fmt.Errorf("custom resource reflector for %s started without a stop channel", gvr))
+		}
 
-		_, err := localInformer.Informer().AddEventHandler(opts.HandlerFactory(generic.NamespacedKeyer(opts.LocalNamespace)))
-		utilruntime.Must(err)
-		_, err = remoteInformer.Informer().AddEventHandler(opts.HandlerFactory(generic.NamespacedKeyer(opts.LocalNamespace)))
-		utilruntime.Must(err)
+		// One informer per GVR. Registering every GVR on the shared dynamic factory
+		// makes WaitForCacheSync wait for all of them, so one unlistable resource
+		// blocks pods, secrets, and every other custom resource in the namespace.
+		localInformer := newNamespaceGVRInformer(opts.LocalDynamicClient, gvr, opts.LocalNamespace, opts.InformerResyncPeriod)
+		remoteInformer := newNamespaceGVRInformer(opts.RemoteDynamicClient, gvr, opts.RemoteNamespace, opts.InformerResyncPeriod)
 
-		ncr := &NamespacedGVRReflector{
+		_, err := localInformer.informer.AddEventHandler(opts.HandlerFactory(generic.NamespacedKeyer(opts.LocalNamespace)))
+		utilruntime.Must(err)
+		_, err = remoteInformer.informer.AddEventHandler(opts.HandlerFactory(generic.NamespacedKeyer(opts.LocalNamespace)))
+		utilruntime.Must(err)
+		localInformer.start(opts.StopCh)
+		remoteInformer.start(opts.StopCh)
+
+		return &NamespacedGVRReflector{
 			NamespacedReflector: generic.NewNamespacedReflector(opts, "CustomResource["+gvr.String()+"]"),
 			gvr:                 gvr,
-			localLister:         localInformer.Lister().ByNamespace(opts.LocalNamespace),
-			remoteLister:        remoteInformer.Lister().ByNamespace(opts.RemoteNamespace),
+			localInformer:       localInformer,
+			remoteInformer:      remoteInformer,
+			localLister:         localInformer.lister(),
+			remoteLister:        remoteInformer.lister(),
 			localClient:         opts.LocalDynamicClient.Resource(gvr).Namespace(opts.LocalNamespace),
 			remoteClient:        opts.RemoteDynamicClient.Resource(gvr).Namespace(opts.RemoteNamespace),
 			statusSyncEnabled:   statusSyncEnabled,
 		}
-		return ncr
 	}
+}
+
+// Ready reports whether this GVR can reconcile. The namespace flag covers the
+// core informers. This GVR also waits for its own caches, including a cache
+// that synced empty because the resource cannot be listed.
+func (ncr *NamespacedGVRReflector) Ready() bool {
+	return ncr.NamespacedReflector.Ready() && ncr.localInformer.HasSynced() && ncr.remoteInformer.HasSynced()
 }
 
 // Handle is responsible for reconciling the given object and ensuring it is correctly reflected.
 func (ncr *NamespacedGVRReflector) Handle(ctx context.Context, name string) error {
+	if ncr.skipped() {
+		return nil
+	}
 	tracer := trace.FromContext(ctx)
 
 	klog.V(4).Infof("Handling reflection of local %v %q (remote: %q)", ncr.gvr, ncr.LocalRef(name), ncr.RemoteRef(name))
@@ -229,6 +252,9 @@ func (ncr *NamespacedGVRReflector) deleteRemote(ctx context.Context, remote *uns
 
 // List returns the list of objects to be reflected.
 func (ncr *NamespacedGVRReflector) List() ([]interface{}, error) {
+	if ncr.skipped() {
+		return nil, nil
+	}
 	localObjs, err := ncr.localLister.List(labels.Everything())
 	if err != nil {
 		return nil, err
@@ -254,4 +280,10 @@ func (ncr *NamespacedGVRReflector) List() ([]interface{}, error) {
 		list = append(list, types.NamespacedName{Name: meta.GetName(), Namespace: ncr.LocalNamespace()})
 	}
 	return list, nil
+}
+
+// skipped is true when either cluster cannot list this resource. Reconciling
+// against an empty cache would delete the remote objects.
+func (ncr *NamespacedGVRReflector) skipped() bool {
+	return ncr.localInformer.Skipped() || ncr.remoteInformer.Skipped()
 }

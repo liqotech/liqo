@@ -190,6 +190,22 @@ func NewLiqoProvider(ctx context.Context, cfg *InitConfig, eb record.EventBroadc
 			klog.Warningf("Skipping custom resource reflector for %s: CRD not found in the local cluster", gvr)
 			continue
 		}
+		remoteAvailable, _, err := discoverGVR(remoteClient, gvr)
+		if err != nil {
+			return nil, errors.Wrapf(err, "failed to discover custom resource %s on the remote cluster", gvr)
+		}
+		if !remoteAvailable {
+			klog.Warningf("Skipping custom resource reflector for %s: CRD not found in the remote cluster", gvr)
+			continue
+		}
+		allowed, err := custom.ListAllowed(ctx, remoteClient, gvr)
+		if err != nil {
+			return nil, errors.Wrapf(err, "failed to check list permission for custom resource %s on the remote cluster", gvr)
+		}
+		if !allowed {
+			klog.Warningf("Skipping custom resource reflector for %s: list is not allowed on the remote cluster", gvr)
+			continue
+		}
 		// The status sync is performed only when explicitly requested, and only if the
 		// CRD exposes the status subresource (probed once through API discovery).
 		statusSyncEnabled := cr.StatusSync && statusSubresource
