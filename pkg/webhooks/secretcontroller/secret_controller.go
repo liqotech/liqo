@@ -34,11 +34,14 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/liqotech/liqo/pkg/consts"
 	"github.com/liqotech/liqo/pkg/utils/certificate"
@@ -55,18 +58,20 @@ type webhookCertBundle struct {
 	notAfter  time.Time
 }
 
-// NewSecretReconciler returns a new SecretReconciler.
+// NewSecretReconciler returns a new SecretReconciler. Use a client with uncached reads:
+// the Secret and webhook watches can observe updates in different orders.
 func NewSecretReconciler(
-	cl client.Client,
+	apiClient client.Client,
 	s *runtime.Scheme,
 	liqoNamespace, secretName string,
 	recorder record.EventRecorder,
 ) *SecretReconciler {
 	return &SecretReconciler{
-		Client:        cl,
-		Scheme:        s,
-		liqoNamespace: liqoNamespace,
-		secretName:    secretName,
+		apiClient:       apiClient,
+		Scheme:          s,
+		liqoNamespace:   liqoNamespace,
+		secretName:      secretName,
+		servingCertsDir: servingCertsDir,
 
 		eventRecorder: recorder,
 	}
@@ -74,11 +79,12 @@ func NewSecretReconciler(
 
 // SecretReconciler reconciles a Secret object.
 type SecretReconciler struct {
-	client.Client
+	apiClient client.Client
 	*runtime.Scheme
 
-	liqoNamespace string
-	secretName    string
+	liqoNamespace   string
+	secretName      string
+	servingCertsDir string
 
 	eventRecorder record.EventRecorder
 }
@@ -88,10 +94,10 @@ type SecretReconciler struct {
 // +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=mutatingwebhookconfigurations,verbs=get;list;watch;update
 // +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingwebhookconfigurations,verbs=get;list;watch;update
 
-// Reconcile Secret resources for webhooks.
-func (r *SecretReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res ctrl.Result, err error) {
+// Reconcile updates the serving certificates and their CA bundles from the same Secret.
+func (r *SecretReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var secret corev1.Secret
-	if err = r.Get(ctx, req.NamespacedName, &secret); err != nil {
+	if err := r.apiClient.Get(ctx, req.NamespacedName, &secret); err != nil {
 		if errors.IsNotFound(err) {
 			klog.V(4).Infof("Secret %s not found", req.NamespacedName)
 			return ctrl.Result{}, nil
@@ -100,7 +106,7 @@ func (r *SecretReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res
 		return ctrl.Result{}, err
 	}
 
-	requeueIn, err := HandleSecret(ctx, r.Client, &secret)
+	requeueIn, err := handleSecret(ctx, r.apiClient, &secret, r.servingCertsDir)
 	if err != nil {
 		klog.Error(err, "unable to handle Secret")
 		return ctrl.Result{}, err
@@ -111,17 +117,32 @@ func (r *SecretReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *SecretReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	secretKey := client.ObjectKey{Namespace: r.liqoNamespace, Name: r.secretName}
 	secretPredicate := predicate.NewPredicateFuncs(func(object client.Object) bool {
-		return object.GetNamespace() == r.liqoNamespace && object.GetName() == r.secretName
+		return client.ObjectKeyFromObject(object) == secretKey
+	})
+	webhookConfigPredicate := predicate.NewPredicateFuncs(func(object client.Object) bool {
+		return object.GetLabels()[consts.WebHookLabel] == consts.WebHookLabelValue
+	})
+	// Chart upgrades can add webhook entries without a CA bundle. Use the
+	// Secret key so drift repair and certificate rotation share one reconcile path.
+	enqueueSecret := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
+		return []reconcile.Request{{NamespacedName: secretKey}}
 	})
 
 	return ctrl.NewControllerManagedBy(mgr).Named(consts.CtrlSecretWebhook).
 		For(&corev1.Secret{}, builder.WithPredicates(secretPredicate)).
+		Watches(&adminssionregistrationv1.MutatingWebhookConfiguration{}, enqueueSecret, builder.WithPredicates(webhookConfigPredicate)).
+		Watches(&adminssionregistrationv1.ValidatingWebhookConfiguration{}, enqueueSecret, builder.WithPredicates(webhookConfigPredicate)).
 		Complete(r)
 }
 
-// HandleSecret handles the given Secret for webhooks.
+// HandleSecret handles the given Secret for webhooks. The client must use uncached reads.
 func HandleSecret(ctx context.Context, cl client.Client, secret *corev1.Secret) (time.Duration, error) {
+	return handleSecret(ctx, cl, secret, servingCertsDir)
+}
+
+func handleSecret(ctx context.Context, cl client.Client, secret *corev1.Secret, certDir string) (time.Duration, error) {
 	requeueIn := time.Duration(0)
 
 	if secret.Annotations == nil {
@@ -174,7 +195,7 @@ func HandleSecret(ctx context.Context, cl client.Client, secret *corev1.Secret) 
 		klog.Infof("Webhook certificate for Secret %s/%s generated successfully", secret.Namespace, secret.Name)
 	}
 
-	err := updateServerCerts(tlsCrt, tlsKey)
+	err := updateServerCerts(certDir, tlsCrt, tlsKey)
 	if err != nil {
 		return requeueIn, fmt.Errorf("updating server certs: %w", err)
 	}
@@ -203,16 +224,16 @@ func updateSecretCerts(ctx context.Context, cl client.Client, secret *corev1.Sec
 	return nil
 }
 
-func updateServerCerts(tlsCrt, tlsKey []byte) error {
-	err := os.MkdirAll(servingCertsDir, 0o700)
+func updateServerCerts(certDir string, tlsCrt, tlsKey []byte) error {
+	err := os.MkdirAll(certDir, 0o700)
 	if err != nil {
 		return fmt.Errorf("unable to create directory: %w", err)
 	}
-	err = writeFile(path.Join(servingCertsDir, "tls.crt"), bytes.NewBuffer(tlsCrt))
+	err = writeFileIfChanged(path.Join(certDir, "tls.crt"), tlsCrt)
 	if err != nil {
-		return fmt.Errorf("unable to write file: %w", err)
+		return fmt.Errorf("unable to write certificate: %w", err)
 	}
-	err = writeFile(path.Join(servingCertsDir, "tls.key"), bytes.NewBuffer(tlsKey))
+	err = writeFileIfChanged(path.Join(certDir, "tls.key"), tlsKey)
 	if err != nil {
 		return fmt.Errorf("unable to write file: %w", err)
 	}
@@ -221,6 +242,13 @@ func updateServerCerts(tlsCrt, tlsKey []byte) error {
 }
 
 func patchWebhookCABundle(ctx context.Context, cl client.Client, ca []byte) error {
+	// Re-list on conflict to check the label and CA on the current resource version.
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		return syncWebhookCABundle(ctx, cl, ca)
+	})
+}
+
+func syncWebhookCABundle(ctx context.Context, cl client.Client, ca []byte) error {
 	whListOptions := client.ListOptions{
 		LabelSelector: client.MatchingLabelsSelector{
 			Selector: labels.SelectorFromSet(map[string]string{
@@ -235,14 +263,20 @@ func patchWebhookCABundle(ctx context.Context, cl client.Client, ca []byte) erro
 	}
 
 	for i := range mwhcList.Items {
-		mwhc := &mwhcList.Items[i]
-		for j := range mwhc.Webhooks {
-			hook := &mwhc.Webhooks[j]
-			hook.ClientConfig.CABundle = ca
+		config := &mwhcList.Items[i]
+		changed := false
+		for j := range config.Webhooks {
+			hook := &config.Webhooks[j]
+			if !bytes.Equal(hook.ClientConfig.CABundle, ca) {
+				hook.ClientConfig.CABundle = ca
+				changed = true
+			}
 		}
-
-		if err := cl.Update(ctx, mwhc); err != nil {
-			return fmt.Errorf("unable to update MutatingWebhookConfiguration: %w", err)
+		// Skip no-op updates so the watch does not trigger another reconcile.
+		if changed {
+			if err := client.IgnoreNotFound(cl.Update(ctx, config)); err != nil {
+				return fmt.Errorf("unable to update MutatingWebhookConfiguration %s: %w", config.Name, err)
+			}
 		}
 	}
 
@@ -252,14 +286,19 @@ func patchWebhookCABundle(ctx context.Context, cl client.Client, ca []byte) erro
 	}
 
 	for i := range vwhcList.Items {
-		vwhc := &vwhcList.Items[i]
-		for j := range vwhc.Webhooks {
-			hook := &vwhc.Webhooks[j]
-			hook.ClientConfig.CABundle = ca
+		config := &vwhcList.Items[i]
+		changed := false
+		for j := range config.Webhooks {
+			hook := &config.Webhooks[j]
+			if !bytes.Equal(hook.ClientConfig.CABundle, ca) {
+				hook.ClientConfig.CABundle = ca
+				changed = true
+			}
 		}
-
-		if err := cl.Update(ctx, vwhc); err != nil {
-			return fmt.Errorf("unable to update ValidatingWebhookConfiguration: %w", err)
+		if changed {
+			if err := client.IgnoreNotFound(cl.Update(ctx, config)); err != nil {
+				return fmt.Errorf("unable to update ValidatingWebhookConfiguration %s: %w", config.Name, err)
+			}
 		}
 	}
 
@@ -355,17 +394,14 @@ func createWebhookCertBundle(serviceName, namespace string) (*webhookCertBundle,
 	}, nil
 }
 
-// writeFile writes data in the file at the given path.
-func writeFile(filepath string, sCert *bytes.Buffer) error {
-	f, err := os.Create(filepath) //nolint:gosec // the file path is not user input
-	if err != nil {
+// Do not rewrite serving certificates when a webhook reconciliation only repairs a CA bundle.
+func writeFileIfChanged(filepath string, data []byte) error {
+	current, err := os.ReadFile(filepath) //nolint:gosec // the file path is not user input
+	if err == nil && bytes.Equal(current, data) {
+		return nil
+	}
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	defer f.Close()
-
-	_, err = f.Write(sCert.Bytes())
-	if err != nil {
-		return err
-	}
-	return nil
+	return os.WriteFile(filepath, data, 0o600)
 }
