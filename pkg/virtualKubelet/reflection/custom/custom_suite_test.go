@@ -30,7 +30,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/dynamic/dynamicinformer"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
@@ -246,24 +245,19 @@ var _ = Describe("GVR Reflection", func() {
 		})
 
 		JustBeforeEach(func() {
-			localFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(localClient, 0, LocalNamespace, nil)
-			remoteFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(remoteClient, 0, RemoteNamespace, nil)
-
 			reflector = custom.NewNamespacedGVRReflector(gvr, statusSyncEnabled)(options.NewNamespaced().
 				WithLocal(LocalNamespace, nil, nil).
 				WithRemote(RemoteNamespace, nil, nil).
-				WithDynamicLocal(localClient, localFactory).
-				WithDynamicRemote(remoteClient, remoteFactory).
+				WithDynamicLocal(localClient, nil).
+				WithDynamicRemote(remoteClient, nil).
 				WithHandlerFactory(FakeEventHandler).
 				WithEventBroadcaster(record.NewBroadcaster()).
 				WithReflectionType(reflectionType).
-				WithForgingOpts(FakeForgingOpts()))
+				WithForgingOpts(FakeForgingOpts()).
+				WithReadinessFunc(func() bool { return true }).
+				WithStopCh(ctx.Done()))
 
-			localFactory.Start(ctx.Done())
-			remoteFactory.Start(ctx.Done())
-			localFactory.WaitForCacheSync(ctx.Done())
-			remoteFactory.WaitForCacheSync(ctx.Done())
-
+			Eventually(reflector.Ready).Should(BeTrue())
 			err = reflector.Handle(trace.ContextWithTrace(ctx, trace.New("CustomResource")), WidgetName)
 		})
 
@@ -282,6 +276,22 @@ var _ = Describe("GVR Reflection", func() {
 					Expect(err).ToNot(HaveOccurred())
 					_, getErr := remoteClient.Resource(gvr).Namespace(RemoteNamespace).Get(ctx, WidgetName, metav1.GetOptions{})
 					Expect(getErr).To(BeNotFound())
+				})
+			})
+
+			When("the remote list is forbidden", func() {
+				BeforeEach(func() {
+					CreateRemote(newWidget(RemoteNamespace, forge.ReflectionLabels(), nil,
+						map[string]interface{}{"value": "v1"}, nil))
+					remoteClient.(*dynamicfake.FakeDynamicClient).PrependReactor("list", gvr.Resource, func(clienttesting.Action) (bool, runtime.Object, error) {
+						return true, nil, kerrors.NewForbidden(gvr.GroupResource(), "", fmt.Errorf("not allowed"))
+					})
+				})
+
+				It("should leave the remote object in place", func() {
+					Expect(err).ToNot(HaveOccurred())
+					_, getErr := remoteClient.Resource(gvr).Namespace(RemoteNamespace).Get(ctx, WidgetName, metav1.GetOptions{})
+					Expect(getErr).ToNot(HaveOccurred())
 				})
 			})
 		})

@@ -192,7 +192,9 @@ func (m *manager) StartNamespace(local, remote string) {
 			WithLocal(local, m.local, localFactory).WithLiqoLocal(m.localLiqo, localLiqoFactory).
 			WithRemote(remote, m.remote, remoteFactory).WithLiqoRemote(m.remoteLiqo, remoteLiqoFactory).
 			WithReadinessFunc(func() bool { return ready }).WithEventBroadcaster(m.eventBroadcaster).
-			WithForgingOpts(&m.forgingOpts)
+			WithForgingOpts(&m.forgingOpts).
+			WithStopCh(ctx.Done()).
+			WithInformerResyncPeriod(m.resync)
 		if localDynamicFactory != nil {
 			opts = opts.WithDynamicLocal(m.localDynamic, localDynamicFactory).
 				WithDynamicRemote(m.remoteDynamic, remoteDynamicFactory)
