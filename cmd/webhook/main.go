@@ -190,7 +190,7 @@ func main() {
 	mgr.GetWebhookServer().Register("/mutate/tenants", tenantwh.NewMutator(mgr.GetClient()))
 
 	// Register the secret controller
-	secretReconciler := secretcontroller.NewSecretReconciler(mgr.GetClient(), mgr.GetScheme(),
+	secretReconciler := secretcontroller.NewSecretReconciler(cl, mgr.GetScheme(),
 		*liqoNamespace, *secretName,
 		mgr.GetEventRecorderFor("secret-controller"))
 	if err := secretReconciler.SetupWithManager(mgr); err != nil {
