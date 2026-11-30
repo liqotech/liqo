@@ -83,9 +83,11 @@ type KubernetesServiceIPGetter func() []string
 
 // LocalPod forges the object meta and status of the local pod, given the remote one.
 func LocalPod(local, remote *corev1.Pod, translator PodIPTranslator, restarts int32, mutators ...RemotePodStatusMutator) *corev1.Pod {
+	status := LocalPodStatus(remote.Status.DeepCopy(), translator, restarts, mutators...)
+	filterPodAllocatedResourcesStatus(&status, &local.Spec)
 	return &corev1.Pod{
 		ObjectMeta: *local.ObjectMeta.DeepCopy(),
-		Status:     LocalPodStatus(remote.Status.DeepCopy(), translator, restarts, mutators...),
+		Status:     status,
 	}
 }
 
@@ -122,6 +124,66 @@ func LocalPodStatus(remote *corev1.PodStatus, translator PodIPTranslator, restar
 	}
 
 	return *remote
+}
+
+const claimResourcePrefix = "claim:"
+
+// filterPodAllocatedResourcesStatus drops AllocatedResourcesStatus entries that do not match the local PodSpec container requests or claims.
+func filterPodAllocatedResourcesStatus(status *corev1.PodStatus, spec *corev1.PodSpec) {
+	filterContainerAllocatedResourcesStatus(status.ContainerStatuses, containerResourcesByName(spec.Containers))
+	filterContainerAllocatedResourcesStatus(status.InitContainerStatuses, containerResourcesByName(spec.InitContainers))
+	filterContainerAllocatedResourcesStatus(status.EphemeralContainerStatuses, ephemeralContainerResourcesByName(spec.EphemeralContainers))
+}
+
+func containerResourcesByName(containers []corev1.Container) map[string]*corev1.ResourceRequirements {
+	reqs := make(map[string]*corev1.ResourceRequirements, len(containers))
+	for i := range containers {
+		reqs[containers[i].Name] = &containers[i].Resources
+	}
+	return reqs
+}
+
+func ephemeralContainerResourcesByName(containers []corev1.EphemeralContainer) map[string]*corev1.ResourceRequirements {
+	reqs := make(map[string]*corev1.ResourceRequirements, len(containers))
+	for i := range containers {
+		reqs[containers[i].Name] = &containers[i].Resources
+	}
+	return reqs
+}
+
+func filterContainerAllocatedResourcesStatus(statuses []corev1.ContainerStatus, reqsByName map[string]*corev1.ResourceRequirements) {
+	for i := range statuses {
+		if len(statuses[i].AllocatedResourcesStatus) == 0 {
+			continue
+		}
+		reqs := reqsByName[statuses[i].Name]
+		if reqs == nil {
+			statuses[i].AllocatedResourcesStatus = nil
+			continue
+		}
+		var filtered []corev1.ResourceStatus
+		for j := range statuses[i].AllocatedResourcesStatus {
+			if isAllocatedResourceAllowed(statuses[i].AllocatedResourcesStatus[j].Name, reqs) {
+				filtered = append(filtered, statuses[i].AllocatedResourcesStatus[j])
+			}
+		}
+		statuses[i].AllocatedResourcesStatus = filtered
+	}
+}
+
+func isAllocatedResourceAllowed(name corev1.ResourceName, reqs *corev1.ResourceRequirements) bool {
+	if claimSpec, isClaim := strings.CutPrefix(string(name), claimResourcePrefix); isClaim {
+		claimName, reqName, hasReq := strings.Cut(claimSpec, "/")
+		for i := range reqs.Claims {
+			c := &reqs.Claims[i]
+			if c.Name == claimName && (c.Request == "" || (hasReq && c.Request == reqName)) {
+				return true
+			}
+		}
+		return false
+	}
+	_, ok := reqs.Requests[name]
+	return ok
 }
 
 // LocalRejectedPod forges the status of a local rejected pod.
