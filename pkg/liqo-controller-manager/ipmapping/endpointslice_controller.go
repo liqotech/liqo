@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -47,6 +48,9 @@ import (
 const (
 	kubernetesServiceName      = "kubernetes"
 	kubernetesServiceNamespace = "default"
+
+	// terminatingIPRequeue is how long to wait before retrying an address whose IP is still being deleted.
+	terminatingIPRequeue = 2 * time.Second
 )
 
 // EndpointSliceIPReconciler reconciles an EndpointSlice and create the corresponding IP resource.
@@ -135,10 +139,22 @@ func (r *EndpointSliceIPReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 
 	expectedIPs := make(map[string]struct{})
+	waitForDeletion := false
 	for _, endpoint := range eps.Endpoints {
 		for _, addr := range endpoint.Addresses {
 			name := forgeIPname(&eps, addr)
 			expectedIPs[name] = struct{}{}
+			// The IP of an address that came back (e.g. the slice was briefly empty) may still be
+			// terminating. It can't be updated or created again until it's gone, and the deletion
+			// doesn't trigger this controller, so retry until it can be created again.
+			terminating, err := r.isIPTerminating(ctx, name)
+			if err != nil {
+				return ctrl.Result{}, fmt.Errorf("getting IP for EndpointSlice %q: %w", req.NamespacedName, err)
+			}
+			if terminating {
+				waitForDeletion = true
+				continue
+			}
 			op, err := r.ensureIP(ctx, name, r.ipNamespace, addr, ipLabels, annots)
 			if err != nil {
 				return ctrl.Result{}, fmt.Errorf("ensuring IP for EndpointSlice %q: %w", req.NamespacedName, err)
@@ -167,6 +183,11 @@ func (r *EndpointSliceIPReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 	}
 
+	if waitForDeletion {
+		klog.V(4).Infof("Waiting for terminating IPs of EndpointSlice %q to be deleted before re-creating them", req.String())
+		return ctrl.Result{RequeueAfter: terminatingIPRequeue}, nil
+	}
+
 	klog.V(4).Infof("Ensured IPs for EndpointSlice %q", req.String())
 	return ctrl.Result{}, nil
 }
@@ -189,6 +210,14 @@ func (r *EndpointSliceIPReconciler) SetupWithManager(mgr ctrl.Manager) error {
 func forgeIPname(eps *discoveryv1.EndpointSlice, address string) string {
 	// Replace dots with dashes to make the name DNS-1123 compliant.
 	return eps.Name + "-" + strings.ReplaceAll(address, ".", "-")
+}
+
+func (r *EndpointSliceIPReconciler) isIPTerminating(ctx context.Context, name string) (bool, error) {
+	var ip ipamv1alpha1.IP
+	if err := r.Client.Get(ctx, client.ObjectKey{Name: name, Namespace: r.ipNamespace}, &ip); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	return !ip.DeletionTimestamp.IsZero(), nil
 }
 
 func (r *EndpointSliceIPReconciler) ensureIP(ctx context.Context,
