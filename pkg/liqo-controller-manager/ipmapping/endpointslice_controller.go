@@ -55,6 +55,9 @@ const (
 	// advertises no endpoint addresses, in order to periodically re-evaluate the (presumably transient) state
 	// without attempting any stale-pruning (see Reconcile below).
 	emptyEndpointsRequeueInterval = 30 * time.Second
+
+	// terminatingIPRequeue is how long to wait before retrying an address whose IP is still being deleted.
+	terminatingIPRequeue = 2 * time.Second
 )
 
 // EndpointSliceIPReconciler reconciles an EndpointSlice and create the corresponding IP resource.
@@ -163,10 +166,22 @@ func (r *EndpointSliceIPReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 
 	expectedIPs := make(map[string]struct{})
+	waitForDeletion := false
 	for _, endpoint := range eps.Endpoints {
 		for _, addr := range endpoint.Addresses {
 			name := forgeIPname(&eps, addr)
 			expectedIPs[name] = struct{}{}
+			// The IP of an address that came back (e.g. the slice was briefly empty) may still be
+			// terminating. It can't be updated or created again until it's gone, so retry until it
+			// can be created again.
+			terminating, err := r.isIPTerminating(ctx, name)
+			if err != nil {
+				return ctrl.Result{}, fmt.Errorf("getting IP for EndpointSlice %q: %w", req.NamespacedName, err)
+			}
+			if terminating {
+				waitForDeletion = true
+				continue
+			}
 			op, err := r.ensureIP(ctx, name, r.liqoNamespace, addr, ipLabels, annots)
 			if err != nil {
 				return ctrl.Result{}, fmt.Errorf("ensuring IP for EndpointSlice %q: %w", req.NamespacedName, err)
@@ -201,6 +216,11 @@ func (r *EndpointSliceIPReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		if err == nil {
 			klog.Infof("Deleted stale IP %q for EndpointSlice %q", ip.Name, req.NamespacedName)
 		}
+	}
+
+	if waitForDeletion {
+		klog.V(4).Infof("Waiting for terminating IPs of EndpointSlice %q to be deleted before re-creating them", req.String())
+		return ctrl.Result{RequeueAfter: terminatingIPRequeue}, nil
 	}
 
 	klog.V(4).Infof("Ensured IPs for EndpointSlice %q", req.String())
@@ -252,6 +272,14 @@ func (r *EndpointSliceIPReconciler) ipToEndpointSliceRequests(_ context.Context,
 func forgeIPname(eps *discoveryv1.EndpointSlice, address string) string {
 	// Replace dots with dashes to make the name DNS-1123 compliant.
 	return eps.Name + "-" + strings.ReplaceAll(address, ".", "-")
+}
+
+func (r *EndpointSliceIPReconciler) isIPTerminating(ctx context.Context, name string) (bool, error) {
+	var ip ipamv1alpha1.IP
+	if err := r.Client.Get(ctx, client.ObjectKey{Name: name, Namespace: r.liqoNamespace}, &ip); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	return !ip.DeletionTimestamp.IsZero(), nil
 }
 
 func (r *EndpointSliceIPReconciler) ensureIP(ctx context.Context,
