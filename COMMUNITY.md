@@ -15,8 +15,8 @@ No component leaders at this stage.
 
 * [Alessandro Olivero](https://github.com/aleoli) (also _owner_)
 * [Francesco Cheinasso](https://github.com/cheina97) (also _owner_)
-* [Claudio Lorina](https://github.com/claudiolor)
-* [Francesco Torta](https://github.com/fra98)
+* [Claudio Lorina](https://github.com/claudiolor) (also _owner_)
+* [Francesco Torta](https://github.com/fra98) (also _owner_)
 * [Fulvio Risso](https://github.com/frisso) (also _owner_)
 
 ## Hall of Fame
