@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	offloadingv1beta1 "github.com/liqotech/liqo/apis/offloading/v1beta1"
+	"github.com/liqotech/liqo/pkg/consts"
 	shadowingressstatusctrl "github.com/liqotech/liqo/pkg/liqo-controller-manager/offloading/shadowingressstatus-controller"
 	"github.com/liqotech/liqo/pkg/virtualKubelet/forge"
 )
@@ -39,7 +40,6 @@ const (
 	testNamespace      = "default"
 	testCluster1       = "cluster1"
 	deletedIngressName = "deleted-ingress"
-	ingressNameLabel   = "liqo.io/ingress-name"
 )
 
 func TestReconcile(t *testing.T) {
@@ -61,7 +61,7 @@ func TestReconcile(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-ingress-cluster1",
 			Namespace: testNamespace,
-			Labels:    map[string]string{ingressNameLabel: testIngressName},
+			Labels:    map[string]string{consts.ShadowIngressStatusIngressNameLabelKey: testIngressName},
 		},
 		Spec: offloadingv1beta1.ShadowIngressStatusSpec{
 			IngressName: testIngressName,
@@ -76,7 +76,7 @@ func TestReconcile(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-ingress-cluster2",
 			Namespace: testNamespace,
-			Labels:    map[string]string{ingressNameLabel: testIngressName},
+			Labels:    map[string]string{consts.ShadowIngressStatusIngressNameLabelKey: testIngressName},
 		},
 		Spec: offloadingv1beta1.ShadowIngressStatusSpec{
 			IngressName: testIngressName,
@@ -150,7 +150,7 @@ func TestCleanupOrphanShadows(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "orphan",
 			Namespace: testNamespace,
-			Labels:    map[string]string{ingressNameLabel: deletedIngressName},
+			Labels:    map[string]string{consts.ShadowIngressStatusIngressNameLabelKey: deletedIngressName},
 		},
 		Spec: offloadingv1beta1.ShadowIngressStatusSpec{
 			IngressName: deletedIngressName,

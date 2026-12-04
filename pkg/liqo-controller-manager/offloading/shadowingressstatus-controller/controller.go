@@ -38,10 +38,6 @@ import (
 	"github.com/liqotech/liqo/pkg/virtualKubelet/forge"
 )
 
-const (
-	ingressNameLabelKey = "liqo.io/ingress-name"
-)
-
 // Reconciler reconciles Ingress objects based on ShadowIngressStatus resources.
 type Reconciler struct {
 	client.Client
@@ -73,7 +69,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	// List all ShadowIngressStatuses associated with this ingress.
-	selector := labels.SelectorFromSet(labels.Set{ingressNameLabelKey: ingress.Name})
+	selector := labels.SelectorFromSet(labels.Set{consts.ShadowIngressStatusIngressNameLabelKey: ingress.Name})
 	var shadowList offloadingv1beta1.ShadowIngressStatusList
 	if err := r.List(ctx, &shadowList,
 		client.InNamespace(ingress.Namespace),
@@ -99,7 +95,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 // cleanupOrphanShadows deletes ShadowIngressStatus resources whose associated Ingress has been removed.
 func (r *Reconciler) cleanupOrphanShadows(ctx context.Context, ingressName types.NamespacedName) (ctrl.Result, error) {
-	selector := labels.SelectorFromSet(labels.Set{ingressNameLabelKey: ingressName.Name})
+	selector := labels.SelectorFromSet(labels.Set{consts.ShadowIngressStatusIngressNameLabelKey: ingressName.Name})
 	var shadowList offloadingv1beta1.ShadowIngressStatusList
 	if err := r.List(ctx, &shadowList,
 		client.InNamespace(ingressName.Namespace),

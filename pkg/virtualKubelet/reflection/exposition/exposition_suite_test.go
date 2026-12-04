@@ -16,6 +16,7 @@ package exposition_test
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -31,6 +32,7 @@ import (
 	ipamv1alpha1 "github.com/liqotech/liqo/apis/ipam/v1alpha1"
 	networkingv1beta1 "github.com/liqotech/liqo/apis/networking/v1beta1"
 	offloadingv1beta1 "github.com/liqotech/liqo/apis/offloading/v1beta1"
+	liqoclient "github.com/liqotech/liqo/pkg/client/clientset/versioned"
 	"github.com/liqotech/liqo/pkg/consts"
 	"github.com/liqotech/liqo/pkg/utils/testutil"
 	"github.com/liqotech/liqo/pkg/virtualKubelet/forge"
@@ -55,6 +57,9 @@ const (
 var (
 	testEnv envtest.Environment
 	client  kubernetes.Interface
+	// liqoEnvClient is a real liqo client, to be used when server side apply of liqo resources is required
+	// (the fake one lacks the OpenAPI schema of liqo types).
+	liqoEnvClient liqoclient.Interface
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -74,12 +79,18 @@ var _ = BeforeSuite(func() {
 
 	ctx := context.Background()
 
-	testEnv = envtest.Environment{}
+	testEnv = envtest.Environment{
+		CRDDirectoryPaths: []string{
+			filepath.Join("..", "..", "..", "..", "deployments", "liqo", "charts", "liqo-crds", "crds"),
+		},
+		ErrorIfCRDPathMissing: true,
+	}
 	cfg, err := testEnv.Start()
 	Expect(err).ToNot(HaveOccurred())
 
 	// Need to use a real client, as server side apply seems not to be currently supported by the fake one.
 	client = kubernetes.NewForConfigOrDie(cfg)
+	liqoEnvClient = liqoclient.NewForConfigOrDie(cfg)
 	_, err = client.CoreV1().Nodes().Create(ctx, testutil.FakeNodeWithNameAndLabels(LocalClusterNodeName, map[string]string{
 		"hostname": LocalClusterNodeName,
 	}), metav1.CreateOptions{})

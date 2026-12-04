@@ -15,9 +15,15 @@
 package forge
 
 import (
+	"fmt"
+
 	netv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/types"
+	metav1apply "k8s.io/client-go/applyconfigurations/meta/v1"
 	netv1apply "k8s.io/client-go/applyconfigurations/networking/v1"
 
+	offloadingv1beta1apply "github.com/liqotech/liqo/pkg/client/applyconfiguration/offloading/v1beta1"
+	"github.com/liqotech/liqo/pkg/consts"
 	"github.com/liqotech/liqo/pkg/utils/maps"
 )
 
@@ -30,6 +36,34 @@ const LiqoIngressClassName = "liqo"
 func IsLiqoIngress(ingress *netv1.Ingress) bool {
 	return (ingress.Spec.IngressClassName != nil && *ingress.Spec.IngressClassName == LiqoIngressClassName) ||
 		ingress.Annotations["kubernetes.io/ingress.class"] == LiqoIngressClassName
+}
+
+// ShadowIngressStatusName returns the name of the ShadowIngressStatus storing the status of the given ingress,
+// as reflected in the remote cluster associated with the current virtual kubelet.
+func ShadowIngressStatusName(ingressName string) string {
+	return fmt.Sprintf("%s-%s", ingressName, RemoteCluster)
+}
+
+// ShadowIngressStatus forges the apply patch for the ShadowIngressStatus storing the load balancer status of the
+// given ingress, as reflected in the remote cluster. The resource is owned by the local virtual node, so that it is
+// garbage collected when the peering is torn down.
+func ShadowIngressStatus(ingressName, namespace string, lb *netv1.IngressLoadBalancerStatus,
+	nodeUID types.UID) *offloadingv1beta1apply.ShadowIngressStatusApplyConfiguration {
+	return offloadingv1beta1apply.ShadowIngressStatus(ShadowIngressStatusName(ingressName), namespace).
+		WithLabels(map[string]string{
+			LiqoOriginClusterIDKey:                        string(RemoteCluster),
+			consts.ShadowIngressStatusIngressNameLabelKey: ingressName,
+		}).
+		WithOwnerReferences(metav1apply.OwnerReference().
+			WithAPIVersion("v1").
+			WithKind("Node").
+			WithName(LiqoNodeName).
+			WithUID(nodeUID).
+			WithBlockOwnerDeletion(false)).
+		WithSpec(offloadingv1beta1apply.ShadowIngressStatusSpec().
+			WithIngressName(ingressName).
+			WithClusterID(string(RemoteCluster)).
+			WithLoadBalancer(*lb.DeepCopy()))
 }
 
 // RemoteIngress forges the apply patch for the reflected ingress, given the local one.

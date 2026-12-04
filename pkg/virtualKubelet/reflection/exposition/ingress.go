@@ -28,7 +28,6 @@ import (
 	corev1listers "k8s.io/client-go/listers/core/v1"
 	netv1listers "k8s.io/client-go/listers/networking/v1"
 	"k8s.io/klog/v2"
-	"k8s.io/utils/ptr"
 	"k8s.io/utils/trace"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -158,9 +157,10 @@ func (nir *NamespacedIngressReflector) Handle(ctx context.Context, name string) 
 		}
 
 		// Delete the ShadowIngressStatus if it exists.
-		shadowName := fmt.Sprintf("%s-%s", name, forge.RemoteCluster)
+		shadowName := forge.ShadowIngressStatusName(name)
 		if err := nir.localShadowIngressStatusClient.Delete(ctx, shadowName, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
 			klog.Errorf("Failed to delete ShadowIngressStatus %q: %v", shadowName, err)
+			return err
 		}
 
 		klog.V(4).Infof("Local Ingress %q and remote Ingress %q both vanished", nir.LocalRef(name), nir.RemoteRef(name))
@@ -184,6 +184,7 @@ func (nir *NamespacedIngressReflector) Handle(ctx context.Context, name string) 
 	// Reconcile the ShadowIngressStatus for status aggregation.
 	if err := nir.reconcileShadowIngressStatus(ctx, local, remote, name); err != nil {
 		klog.Errorf("Failed to reconcile ShadowIngressStatus for Ingress %q: %v", nir.LocalRef(name), err)
+		return err
 	}
 
 	return nil
@@ -192,7 +193,7 @@ func (nir *NamespacedIngressReflector) Handle(ctx context.Context, name string) 
 // reconcileShadowIngressStatus creates, updates or deletes the ShadowIngressStatus for the given ingress.
 func (nir *NamespacedIngressReflector) reconcileShadowIngressStatus(ctx context.Context,
 	local, remote *netv1.Ingress, name string) error {
-	shadowName := fmt.Sprintf("%s-%s", name, forge.RemoteCluster)
+	shadowName := forge.ShadowIngressStatusName(name)
 
 	if !forge.IsLiqoIngress(local) {
 		// If a ShadowIngressStatus exists, delete it (user may have changed class).
@@ -216,55 +217,11 @@ func (nir *NamespacedIngressReflector) reconcileShadowIngressStatus(ctx context.
 		return fmt.Errorf("failed to get local node %q: %w", forge.LiqoNodeName, err)
 	}
 
-	shadow := &offloadingv1beta1.ShadowIngressStatus{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      shadowName,
-			Namespace: nir.LocalNamespace(),
-			Labels: map[string]string{
-				forge.LiqoOriginClusterIDKey: string(forge.RemoteCluster),
-				"liqo.io/ingress-name":       name,
-			},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					APIVersion:         "v1",
-					Kind:               "Node",
-					Name:               forge.LiqoNodeName,
-					UID:                node.GetUID(),
-					BlockOwnerDeletion: ptr.To(false),
-				},
-			},
-		},
-		Spec: offloadingv1beta1.ShadowIngressStatusSpec{
-			IngressName:  name,
-			ClusterID:    string(forge.RemoteCluster),
-			LoadBalancer: *remote.Status.LoadBalancer.DeepCopy(),
-		},
+	shadow := forge.ShadowIngressStatus(name, nir.LocalNamespace(), &remote.Status.LoadBalancer, node.GetUID())
+	if _, err := nir.localShadowIngressStatusClient.Apply(ctx, shadow, forge.ApplyOptions()); err != nil {
+		return fmt.Errorf("failed to apply ShadowIngressStatus %q: %w", shadowName, err)
 	}
-
-	existing, err := nir.localShadowIngressStatuses.Get(shadowName)
-	if kerrors.IsNotFound(err) {
-		_, err = nir.localShadowIngressStatusClient.Create(ctx, shadow, metav1.CreateOptions{})
-		if err != nil {
-			return fmt.Errorf("failed to create ShadowIngressStatus %q: %w", shadowName, err)
-		}
-		klog.V(4).Infof("Created ShadowIngressStatus %q", shadowName)
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("failed to get ShadowIngressStatus %q: %w", shadowName, err)
-	}
-
-	// Verify the label matches our cluster ID (HA safety check).
-	if existing.Labels[forge.LiqoOriginClusterIDKey] != string(forge.RemoteCluster) {
-		klog.Warningf("ShadowIngressStatus %q exists but belongs to a different cluster. Skipping update.", shadowName)
-		return nil
-	}
-
-	shadow.ResourceVersion = existing.ResourceVersion
-	_, err = nir.localShadowIngressStatusClient.Update(ctx, shadow, metav1.UpdateOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to update ShadowIngressStatus %q: %w", shadowName, err)
-	}
-	klog.V(4).Infof("Updated ShadowIngressStatus %q", shadowName)
+	klog.V(4).Infof("ShadowIngressStatus %q successfully enforced", shadowName)
 	return nil
 }
 
