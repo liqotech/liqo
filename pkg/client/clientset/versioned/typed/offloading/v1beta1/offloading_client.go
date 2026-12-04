@@ -29,12 +29,13 @@ type OffloadingV1beta1Interface interface {
 	RESTClient() rest.Interface
 	NamespaceMapsGetter
 	ShadowEndpointSlicesGetter
+	ShadowIngressStatusesGetter
 	ShadowPodsGetter
 	VirtualNodesGetter
 	VkOptionsTemplatesGetter
 }
 
-// OffloadingV1beta1Client is used to interact with features provided by the offloading group.
+// OffloadingV1beta1Client is used to interact with features provided by the offloading.liqo.io group.
 type OffloadingV1beta1Client struct {
 	restClient rest.Interface
 }
@@ -45,6 +46,10 @@ func (c *OffloadingV1beta1Client) NamespaceMaps(namespace string) NamespaceMapIn
 
 func (c *OffloadingV1beta1Client) ShadowEndpointSlices(namespace string) ShadowEndpointSliceInterface {
 	return newShadowEndpointSlices(c, namespace)
+}
+
+func (c *OffloadingV1beta1Client) ShadowIngressStatuses(namespace string) ShadowIngressStatusInterface {
+	return newShadowIngressStatuses(c, namespace)
 }
 
 func (c *OffloadingV1beta1Client) ShadowPods(namespace string) ShadowPodInterface {
