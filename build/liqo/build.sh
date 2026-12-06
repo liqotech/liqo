@@ -70,8 +70,14 @@ if [[ "$DOCKER_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
 else
     image_tag="${DOCKER_REGISTRY}/${DOCKER_ORGANIZATION}/${image_component}-ci:${DOCKER_TAG}"
 fi
+output_options=(--load)
+if $DOCKER_PUSH; then
+    output_options=(--push --sbom=true)
+fi
+
 echo "Building container image $image_tag for architectures $ARCHS..."
 docker buildx build --platform "${ARCHS}" \
     --build-arg COMPONENT="$component" \
-    -t "$image_tag" -f ./build/liqo/Dockerfile . \
-    "$(if $DOCKER_PUSH; then echo --push; else echo --load; fi)"
+    -t "$image_tag" -f ./build/liqo/Dockerfile \
+    --metadata-file "${RUNNER_TEMP:-/tmp}/build-metadata.json" \
+    "${output_options[@]}" .
