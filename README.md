@@ -67,6 +67,11 @@ Set up your playground and check out the getting started examples, which will gu
 Got curious?
 Check out the [documentation website](https://docs.liqo.io) for an in-depth overview of the Liqo features, to discover how to install Liqo on your clusters, as well as to find out about the different usage and configuration options.
 
+## SBOM and image signatures
+
+For versions **newer than v1.3.0**, Liqo container images include SBOMs and keyless Cosign signatures.
+See [Verify Release Artifacts](https://docs.liqo.io/en/stable/installation/verify-artifacts.html) to inspect SBOMs and verify images.
+
 ## Roadmap
 
 Want to know about the features to come? Check out the [project roadmap](ROADMAP.md) for more information.

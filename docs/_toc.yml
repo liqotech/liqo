@@ -10,6 +10,7 @@ subtrees:
       - file: installation/compatibility.md
       - file: installation/liqoctl.md
       - file: installation/install.md
+      - file: installation/verify-artifacts.md
       - file: installation/uninstall.md
 
   - caption: Examples
