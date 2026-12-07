@@ -113,7 +113,7 @@ func newReflector(name string, namespaced NamespacedReflectorFactoryFunc, fallba
 		name:    name,
 		workers: workers,
 
-		workqueue: workqueue.NewNamedRateLimitingQueue(workqueue.DefaultControllerRateLimiter(), name),
+		workqueue: workqueue.NewNamedRateLimitingQueue(manager.NewFailureRateLimiter[any](), name),
 
 		reflectors: make(map[string]manager.NamespacedReflector),
 

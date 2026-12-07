@@ -89,7 +89,7 @@ func NewResourceSliceReflector(localClient, remoteClient kubernetes.Interface,
 		remoteClient: remoteClient,
 		resync:       resync,
 		workqueue: workqueue.NewTypedRateLimitingQueueWithConfig(
-			workqueue.DefaultTypedControllerRateLimiter[types.NamespacedName](),
+			manager.NewFailureRateLimiter[types.NamespacedName](),
 			workqueue.TypedRateLimitingQueueConfig[types.NamespacedName]{Name: ResourceSliceReflectorName}),
 	}
 }
