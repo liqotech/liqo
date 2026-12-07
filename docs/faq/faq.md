@@ -4,6 +4,10 @@ This section contains the answers to the most frequently asked questions by the 
 
 ## General
 
+### How can I inspect and verify Liqo container images?
+
+[SBOMs and keyless Cosign signatures](../installation/verify-artifacts.md) are supported for Liqo container images in versions **newer than v1.3.0**.
+
 ### Cluster limits
 
 The official Kubernetes documentation presents some [general best practices and considerations for large clusters](https://kubernetes.io/docs/setup/best-practices/cluster-large/), defining some cluster limits.
