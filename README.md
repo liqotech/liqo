@@ -1,6 +1,6 @@
 <!-- markdownlint-disable first-line-h1 -->
 <p align="center">
-  <a href="https://github.com/liqotech/liqo/actions/workflows/codeql.yml"><img src="https://github.com/liqotech/liqo/actions/workflows/codeql.yml/badge.svg" alt="Integration Pipeline Status"></a>
+  <a href="https://github.com/liqotech/liqo/actions/workflows/codeql.yml"><img src="https://github.com/liqotech/liqo/actions/workflows/codeql.yml/badge.svg" alt="CodeQL Analysis Status"></a>
   <a href="https://goreportcard.com/report/github.com/liqotech/liqo"><img src=https://goreportcard.com/badge/github.com/liqotech/liqo></a>
   <a href="https://docs.liqo.io/en/stable" alt="Liqo's Documentation"><img src="https://readthedocs.org/projects/liqo/badge/"></a>
   <a href="https://github.com/liqotech/liqo/blob/master/SECURITY.md#software-supply-chain"><img src="https://img.shields.io/badge/SBOM-SPDX-blue" alt="SBOM: SPDX"></a>
