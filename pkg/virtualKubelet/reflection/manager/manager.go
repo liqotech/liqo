@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -120,10 +121,10 @@ func (m *manager) Start(ctx context.Context) {
 	}
 
 	klog.Info("Starting the reflection manager...")
-	ready := false
+	var ready atomic.Bool
 	for _, reflector := range m.reflectors {
 		opts := options.New(m.local, m.localPodInformerFactory.Core().V1().Pods()).
-			WithReadinessFunc(func() bool { return ready }).WithEventBroadcaster(m.eventBroadcaster)
+			WithReadinessFunc(ready.Load).WithEventBroadcaster(m.eventBroadcaster)
 		reflector.Start(ctx, opts)
 	}
 
@@ -141,7 +142,7 @@ func (m *manager) Start(ctx context.Context) {
 
 	// Set the reflector readiness flag after all namespaced reflectors are started so that the fallback reflectors
 	// do not process resources that are intended to be handled by namespaced reflectors.
-	ready = true
+	ready.Store(true)
 
 	go func() {
 		<-ctx.Done()
@@ -186,15 +187,14 @@ func (m *manager) StartNamespace(local, remote string) {
 		remoteDynamicFactory = dynamicinformer.NewFilteredDynamicSharedInformerFactory(m.remoteDynamic, m.resync, remote, nil)
 	}
 
-	ready := false
+	var ready atomic.Bool
 	for _, reflector := range m.reflectors {
 		opts := options.NewNamespaced().
 			WithLocal(local, m.local, localFactory).WithLiqoLocal(m.localLiqo, localLiqoFactory).
 			WithRemote(remote, m.remote, remoteFactory).WithLiqoRemote(m.remoteLiqo, remoteLiqoFactory).
-			WithReadinessFunc(func() bool { return ready }).WithEventBroadcaster(m.eventBroadcaster).
+			WithReadinessFunc(ready.Load).WithEventBroadcaster(m.eventBroadcaster).
 			WithForgingOpts(&m.forgingOpts).
-			WithStopCh(ctx.Done()).
-			WithInformerResyncPeriod(m.resync)
+			WithInformerContext(ctx, m.resync)
 		if localDynamicFactory != nil {
 			opts = opts.WithDynamicLocal(m.localDynamic, localDynamicFactory).
 				WithDynamicRemote(m.remoteDynamic, remoteDynamicFactory)
@@ -236,7 +236,7 @@ func (m *manager) StartNamespace(local, remote string) {
 
 		// The factories have synced, and we are now ready to start te replication
 		klog.Infof("Reflection between local namespace %q and remote namespace %q correctly started", local, remote)
-		ready = true
+		ready.Store(true)
 	}()
 }
 
