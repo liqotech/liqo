@@ -1,8 +1,9 @@
 <!-- markdownlint-disable first-line-h1 -->
 <p align="center">
-  <a href="https://github.com/liqotech/liqo/actions/workflows/codeql.yml"><img src="https://github.com/liqotech/liqo/actions/workflows/codeql.yml/badge.svg" alt="Integration Pipeline Status"></a>
+  <a href="https://github.com/liqotech/liqo/actions/workflows/codeql.yml"><img src="https://github.com/liqotech/liqo/actions/workflows/codeql.yml/badge.svg" alt="CodeQL Analysis Status"></a>
   <a href="https://goreportcard.com/report/github.com/liqotech/liqo"><img src=https://goreportcard.com/badge/github.com/liqotech/liqo></a>
   <a href="https://docs.liqo.io/en/stable" alt="Liqo's Documentation"><img src="https://readthedocs.org/projects/liqo/badge/"></a>
+  <a href="https://github.com/liqotech/liqo/blob/master/SECURITY.md#software-supply-chain"><img src="https://img.shields.io/badge/SBOM-SPDX-blue" alt="SBOM: SPDX"></a>
   <a href="https://liqo-io.slack.com/join/shared_invite/zt-h20212gg-g24YvN6MKiD9bacFeqZttQ"><img src=https://img.shields.io/badge/slack-liqo.io-blueviolet?logo=slack></a>
   <a href="https://twitter.com/liqo_io"><img src=https://img.shields.io/twitter/follow/liqo_io?style=flat&color=ff69b4&logo=twitter></a>
 
@@ -60,14 +61,17 @@ Set up your playground and check out the getting started examples, which will gu
 * [Offloading with Policies](https://docs.liqo.io/en/stable/examples/offloading-with-policies.html): discover how to tune namespace offloading, and how to use policies to select which clusters may host each workload.
 * [Offloading a Service](https://docs.liqo.io/en/stable/examples/service-offloading.html): learn how to create a multi-cluster service, and how to consume it from each connected cluster.
 * [Stateful Applications](https://docs.liqo.io/en/stable/examples/stateful-applications.html): find out how to deploy a database across a multi-cluster environment, leveraging the Liqo storage fabric.
-* [Global Ingress](https://docs.liqo.io/en/stable/examples/global-ingress.html): discover how route external traffic to multi-cluster applications through a global ingress and automatic DNS configurations.
 * [Replicated Deployments](https://docs.liqo.io/en/stable/examples/replicated-deployments.html): learn how to deploy an application by replicating it on multiple remote clusters.
-* [Provision with Terraform](https://docs.liqo.io/en/stable/examples/provision-with-terraform.html): explore Liqo Terraform provider capabilities.
 
 ### Going Further
 
 Got curious?
 Check out the [documentation website](https://docs.liqo.io) for an in-depth overview of the Liqo features, to discover how to install Liqo on your clusters, as well as to find out about the different usage and configuration options.
+
+## SBOM and image signatures
+
+For versions **newer than v1.3.0**, Liqo container images include SBOMs and keyless Cosign signatures.
+See [Verify Release Artifacts](https://docs.liqo.io/en/stable/installation/verify-artifacts.html) to inspect SBOMs and verify images.
 
 ## Roadmap
 

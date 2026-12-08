@@ -10,6 +10,7 @@ subtrees:
       - file: installation/compatibility.md
       - file: installation/liqoctl.md
       - file: installation/install.md
+      - file: installation/verify-artifacts.md
       - file: installation/uninstall.md
 
   - caption: Examples
@@ -50,6 +51,7 @@ subtrees:
           - file: advanced/peering/offloading-in-depth.md
           - file: advanced/peering/peering-via-cr.md
       - file: advanced/use-only-offloading.md
+      - file: advanced/direct-provider-connections.md
       - file: advanced/enable-external-networking.md
       - file: advanced/virtualnode-customizations.md
       - file: advanced/kubernetes-api.md
