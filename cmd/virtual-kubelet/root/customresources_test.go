@@ -45,9 +45,10 @@ func TestParseCustomResources(t *testing.T) {
 		g.Expect(got[0].NumWorkers).To(Equal(defaultCustomResourceWorkers))
 		g.Expect(got[0].Type).To(Equal(offloadingv1beta1.AllowList))
 		g.Expect(got[0].StatusSync).To(BeFalse())
+		g.Expect(got[0].Optional).To(BeFalse())
 	})
 
-	t.Run("full form", func(t *testing.T) {
+	t.Run("legacy four-field form", func(t *testing.T) {
 		t.Parallel()
 		g := NewWithT(t)
 		got, err := parseCustomResources([]string{"other.io/v1alpha1/gadgets,5,DenyList,true"})
@@ -56,6 +57,38 @@ func TestParseCustomResources(t *testing.T) {
 		g.Expect(got[0].NumWorkers).To(Equal(uint(5)))
 		g.Expect(got[0].Type).To(Equal(offloadingv1beta1.DenyList))
 		g.Expect(got[0].StatusSync).To(BeTrue())
+		g.Expect(got[0].Optional).To(BeFalse())
+	})
+
+	t.Run("optional is independent of status sync and scoped to each GVR", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+		got, err := parseCustomResources([]string{
+			"example.io/v1/widgets,,,,true",
+			"example.io/v1/gadgets,3,DenyList,true,false",
+		})
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(got).To(HaveLen(2))
+		g.Expect(got[0].NumWorkers).To(Equal(defaultCustomResourceWorkers))
+		g.Expect(got[0].Type).To(Equal(offloadingv1beta1.AllowList))
+		g.Expect(got[0].StatusSync).To(BeFalse())
+		g.Expect(got[0].Optional).To(BeTrue())
+		g.Expect(got[1].StatusSync).To(BeTrue())
+		g.Expect(got[1].Optional).To(BeFalse())
+	})
+
+	t.Run("invalid optional", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+		_, err := parseCustomResources([]string{"example.io/v1/widgets,,,,yes"})
+		g.Expect(err).To(MatchError(ContainSubstring("invalid optional")))
+	})
+
+	t.Run("too many fields", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+		_, err := parseCustomResources([]string{"example.io/v1/widgets,2,AllowList,false,true,extra"})
+		g.Expect(err).To(MatchError(ContainSubstring("too many fields")))
 	})
 
 	t.Run("status sync defaults to false", func(t *testing.T) {

@@ -301,6 +301,10 @@ func appendArgsCustomResources(args []string, customResources []offloadingv1beta
 			reflectionType = offloadingv1beta1.AllowList
 		}
 		value := fmt.Sprintf("%s/%s/%s,%d,%s,%t", cr.Group, cr.Version, cr.Resource, cr.NumWorkers, reflectionType, cr.StatusSync)
+		// Preserve the four-field flag for VK versions that predate optional reflectors.
+		if cr.Optional {
+			value += ",true"
+		}
 		args = append(args, StringifyArgument(string(CustomResourceReflection), value))
 	}
 	return args

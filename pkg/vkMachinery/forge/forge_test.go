@@ -91,6 +91,23 @@ func TestVirtualKubeletDeploymentBaseArgs(t *testing.T) {
 	}
 }
 
+func TestVirtualKubeletDeploymentCustomResourceArgs(t *testing.T) {
+	opts := testOpts()
+	opts.Spec.CustomResources = []offloadingv1beta1.CustomResourceReflectorConfig{
+		{
+			Group: "example.io", Version: "v1", Resource: "widgets", StatusSync: true,
+			ReflectorConfig: offloadingv1beta1.ReflectorConfig{NumWorkers: 2},
+		},
+		{
+			Group: "example.io", Version: "v1", Resource: "gadgets", Optional: true,
+			ReflectorConfig: offloadingv1beta1.ReflectorConfig{NumWorkers: 3, Type: offloadingv1beta1.DenyList},
+		},
+	}
+	args := deploymentArgs(t, testVirtualNode(), opts)
+	expectArg(t, args, "--custom-resource-reflection=example.io/v1/widgets,2,AllowList,true")
+	expectArg(t, args, "--custom-resource-reflection=example.io/v1/gadgets,3,DenyList,false,true")
+}
+
 func TestVirtualKubeletDeploymentUpdateStrategy(t *testing.T) {
 	dep := VirtualKubeletDeployment("home-cluster", "liqo-ns", []string{"10.0.0.0/16"}, testVirtualNode(), testOpts())
 
