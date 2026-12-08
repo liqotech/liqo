@@ -417,9 +417,10 @@ func effectiveOffloadingPatch(vn *offloadingv1beta1.VirtualNode) *offloadingv1be
 // when --custom-resource-reflection does not specify one.
 const defaultCustomResourceWorkers uint = 2
 
+const customResourceFlagFormat = "group/version/resource[,workers[,type[,statusSync[,optional]]]]"
+
 // parseCustomResources parses --custom-resource-reflection flag values.
-// Format: group/version/resource[,workers[,type[,statusSync]]]
-// Defaults: workers=defaultCustomResourceWorkers, type=AllowList, statusSync=false.
+// Defaults: workers=defaultCustomResourceWorkers, type=AllowList, statusSync=false, optional=false.
 func parseCustomResources(values []string) ([]offloadingv1beta1.CustomResourceReflectorConfig, error) {
 	if len(values) == 0 {
 		return nil, nil
@@ -428,8 +429,8 @@ func parseCustomResources(values []string) ([]offloadingv1beta1.CustomResourceRe
 	result := make([]offloadingv1beta1.CustomResourceReflectorConfig, 0, len(values))
 	for _, value := range values {
 		parts := strings.Split(value, ",")
-		if len(parts) < 1 || parts[0] == "" {
-			return nil, fmt.Errorf("invalid custom-resource-reflection %q: expected group/version/resource[,workers[,type]]", value)
+		if parts[0] == "" {
+			return nil, fmt.Errorf("invalid custom-resource-reflection %q: expected %s", value, customResourceFlagFormat)
 		}
 
 		gvrParts := strings.SplitN(parts[0], "/", 3)
@@ -479,7 +480,15 @@ func parseCustomResources(values []string) ([]offloadingv1beta1.CustomResourceRe
 			cfg.StatusSync = statusSync
 		}
 
-		if len(parts) > 4 {
+		if len(parts) >= 5 && parts[4] != "" {
+			optional, err := strconv.ParseBool(parts[4])
+			if err != nil {
+				return nil, fmt.Errorf("invalid optional in custom-resource-reflection %q: %w", value, err)
+			}
+			cfg.Optional = optional
+		}
+
+		if len(parts) > 5 {
 			return nil, fmt.Errorf("invalid custom-resource-reflection %q: too many fields", value)
 		}
 

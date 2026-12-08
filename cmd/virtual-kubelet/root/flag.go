@@ -51,8 +51,9 @@ func InstallFlags(flags *pflag.FlagSet, o *Opts) {
 	setReflectorsType(flags, o)
 
 	flags.StringArrayVar(&o.CustomResources, "custom-resource-reflection", o.CustomResources,
-		"Reflect a custom resource GVR (format: group/version/resource[,workers[,type[,statusSync]]]). "+
-			"May be repeated. Default workers=2, type=AllowList, statusSync=false. Empty list disables the feature.")
+		"Reflect a custom resource GVR (format: "+customResourceFlagFormat+"). "+
+			"May be repeated. Defaults: workers=2, type=AllowList, statusSync=false, optional=false. "+
+			"Optional GVRs retry unavailable or forbidden reads without blocking namespace readiness. Empty list disables the feature.")
 
 	flags.DurationVar(&o.NodeLeaseDuration, "node-lease-duration", o.NodeLeaseDuration, "The duration of the node leases")
 	flags.DurationVar(&o.NodePingInterval, "node-ping-interval", o.NodePingInterval,
