@@ -22,6 +22,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"os"
+	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -30,8 +32,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/liqotech/liqo/pkg/consts"
 )
@@ -121,6 +128,33 @@ var _ = Describe("HandleSecret", func() {
 				},
 			},
 		}
+	})
+
+	It("should not update a webhook configuration that loses its Liqo label during reconciliation", func() {
+		listed := false
+		cl = fake.NewClientBuilder().WithScheme(scheme).WithObjects(vwhc).WithInterceptorFuncs(interceptor.Funcs{
+			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if err := c.List(ctx, list, opts...); err != nil {
+					return err
+				}
+				if _, ok := list.(*adminssionregistrationv1.ValidatingWebhookConfigurationList); !ok || listed {
+					return nil
+				}
+				listed = true
+				updated := &adminssionregistrationv1.ValidatingWebhookConfiguration{}
+				if err := c.Get(ctx, client.ObjectKeyFromObject(vwhc), updated); err != nil {
+					return err
+				}
+				delete(updated.Labels, consts.WebHookLabel)
+				return c.Update(ctx, updated)
+			},
+		}).Build()
+
+		Expect(patchWebhookCABundle(ctx, cl, []byte("current-ca"))).To(Succeed())
+		updated := &adminssionregistrationv1.ValidatingWebhookConfiguration{}
+		Expect(cl.Get(ctx, client.ObjectKeyFromObject(vwhc), updated)).To(Succeed())
+		Expect(updated.Labels).NotTo(HaveKey(consts.WebHookLabel))
+		Expect(updated.Webhooks[0].ClientConfig.CABundle).To(Equal([]byte("old-ca")))
 	})
 
 	Context("when certificate data is missing", func() {
@@ -219,5 +253,97 @@ var _ = Describe("HandleSecret", func() {
 			Expect(secret.Data["ca"]).ToNot(Equal([]byte("not-a-cert")))
 			Expect(secret.Data["tls.crt"]).ToNot(Equal([]byte("not-a-cert")))
 		})
+	})
+})
+
+var _ = Describe("Webhook configuration watches", func() {
+	It("should restore both kinds of CA bundle without a Secret change or a restart", func(ctx SpecContext) {
+		if os.Getenv("KUBEBUILDER_ASSETS") == "" && os.Getenv("TEST_ASSET_KUBE_APISERVER") == "" {
+			if _, err := os.Stat("/usr/local/kubebuilder/bin/kube-apiserver"); os.IsNotExist(err) {
+				Skip("envtest binaries not installed; set KUBEBUILDER_ASSETS to run this spec")
+			}
+		}
+		testEnv := &envtest.Environment{UseExistingCluster: ptr.To(false)}
+		cfg, err := testEnv.Start()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(testEnv.Stop)
+
+		scheme := runtime.NewScheme()
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+		Expect(adminssionregistrationv1.AddToScheme(scheme)).To(Succeed())
+		cl, err := client.New(cfg, client.Options{Scheme: scheme})
+		Expect(err).NotTo(HaveOccurred())
+
+		bundle, err := createWebhookCertBundle("liqo-webhook", "default")
+		Expect(err).NotTo(HaveOccurred())
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace:   "default",
+				Name:        "liqo-webhook-certs",
+				Annotations: map[string]string{consts.WebhookServiceNameAnnotationKey: "liqo-webhook"},
+			},
+			Data: map[string][]byte{"ca": bundle.ca, "tls.crt": bundle.crt, "tls.key": bundle.key},
+		}
+		Expect(cl.Create(ctx, secret)).To(Succeed())
+		secretVersion := secret.ResourceVersion
+
+		config := adminssionregistrationv1.WebhookClientConfig{
+			URL: ptr.To("https://localhost:9443/webhook"), CABundle: bundle.ca,
+		}
+		meta := metav1.ObjectMeta{
+			Name: "liqo-webhook", Labels: map[string]string{consts.WebHookLabel: consts.WebHookLabelValue},
+		}
+		vwhc := &adminssionregistrationv1.ValidatingWebhookConfiguration{
+			ObjectMeta: *meta.DeepCopy(),
+			Webhooks: []adminssionregistrationv1.ValidatingWebhook{{
+				Name: "virtualnode.validate.liqo.io", ClientConfig: config,
+				SideEffects: ptr.To(adminssionregistrationv1.SideEffectClassNone), AdmissionReviewVersions: []string{"v1"},
+			}},
+		}
+		mwhc := &adminssionregistrationv1.MutatingWebhookConfiguration{
+			ObjectMeta: *meta.DeepCopy(),
+			Webhooks: []adminssionregistrationv1.MutatingWebhook{{
+				Name: "pod.mutate.liqo.io", ClientConfig: config,
+				SideEffects: ptr.To(adminssionregistrationv1.SideEffectClassNone), AdmissionReviewVersions: []string{"v1"},
+			}},
+		}
+		Expect(cl.Create(ctx, vwhc)).To(Succeed())
+		Expect(cl.Create(ctx, mwhc)).To(Succeed())
+
+		mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme, Metrics: server.Options{BindAddress: "0"}})
+		Expect(err).NotTo(HaveOccurred())
+		r := NewSecretReconciler(cl, scheme, secret.Namespace, secret.Name, nil)
+		r.servingCertsDir = GinkgoT().TempDir()
+		Expect(r.SetupWithManager(mgr)).To(Succeed())
+		managerCtx, cancel := context.WithCancel(ctx)
+		managerDone := make(chan error, 1)
+		go func() { managerDone <- mgr.Start(managerCtx) }()
+		DeferCleanup(func() {
+			cancel()
+			Eventually(managerDone).WithTimeout(5 * time.Second).Should(Receive(Succeed()))
+		})
+		Eventually(func(g Gomega) {
+			crt, err := os.ReadFile(filepath.Join(r.servingCertsDir, "tls.crt")) //nolint:gosec // Test directory.
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(crt).To(Equal(bundle.crt))
+		}).WithTimeout(5 * time.Second).Should(Succeed())
+
+		restore := func(obj client.Object, webhookConfig func() *adminssionregistrationv1.WebhookClientConfig) {
+			// Repeat so an already queued startup reconcile cannot mask a missing watch.
+			for range 2 {
+				webhookConfig().CABundle = nil
+				Expect(cl.Update(ctx, obj)).To(Succeed())
+				Eventually(func(g Gomega) {
+					g.Expect(cl.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
+					g.Expect(webhookConfig().CABundle).To(Equal(bundle.ca))
+				}).WithTimeout(5 * time.Second).Should(Succeed())
+			}
+		}
+		By("restoring the validating configuration after an upgrade clears its bundle")
+		restore(vwhc, func() *adminssionregistrationv1.WebhookClientConfig { return &vwhc.Webhooks[0].ClientConfig })
+		By("restoring the mutating configuration after an upgrade clears its bundle")
+		restore(mwhc, func() *adminssionregistrationv1.WebhookClientConfig { return &mwhc.Webhooks[0].ClientConfig })
+		Expect(cl.Get(ctx, client.ObjectKeyFromObject(secret), secret)).To(Succeed())
+		Expect(secret.ResourceVersion).To(Equal(secretVersion))
 	})
 })
