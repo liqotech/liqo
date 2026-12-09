@@ -25,10 +25,14 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/utils/ptr"
 	"k8s.io/utils/trace"
 
 	offloadingv1beta1 "github.com/liqotech/liqo/apis/offloading/v1beta1"
 	"github.com/liqotech/liqo/cmd/virtual-kubelet/root"
+	liqoclient "github.com/liqotech/liqo/pkg/client/clientset/versioned"
+	liqoclientfake "github.com/liqotech/liqo/pkg/client/clientset/versioned/fake"
+	liqoinformers "github.com/liqotech/liqo/pkg/client/informers/externalversions"
 	"github.com/liqotech/liqo/pkg/consts"
 	. "github.com/liqotech/liqo/pkg/utils/testutil"
 	"github.com/liqotech/liqo/pkg/virtualKubelet/forge"
@@ -58,6 +62,8 @@ var _ = Describe("Ingress Reflection Tests", func() {
 
 			local, remote netv1.Ingress
 			err           error
+
+			liqoClient liqoclient.Interface
 		)
 
 		GetIngress := func(namespace string) *netv1.Ingress {
@@ -104,6 +110,7 @@ var _ = Describe("Ingress Reflection Tests", func() {
 		}
 
 		BeforeEach(func() {
+			liqoClient = liqoclientfake.NewClientset()
 			local = netv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: IngressName, Namespace: LocalNamespace}}
 			remote = netv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: IngressName, Namespace: RemoteNamespace}}
 			reflectionType = root.DefaultReflectorsTypes[resources.Ingress]
@@ -118,9 +125,12 @@ var _ = Describe("Ingress Reflection Tests", func() {
 
 		JustBeforeEach(func() {
 			factory := informers.NewSharedInformerFactory(client, 10*time.Hour)
+			liqoFactory := liqoinformers.NewSharedInformerFactory(liqoClient, 10*time.Hour)
 			reflector = exposition.NewNamespacedIngressReflector(false, "")(options.NewNamespaced().
 				WithLocal(LocalNamespace, client, factory).
+				WithLiqoLocal(liqoClient, liqoFactory).
 				WithRemote(RemoteNamespace, client, factory).
+				WithLiqoRemote(liqoClient, liqoFactory).
 				WithHandlerFactory(FakeEventHandler).
 				WithEventBroadcaster(record.NewBroadcaster()).
 				WithReflectionType(reflectionType).
@@ -242,6 +252,134 @@ var _ = Describe("Ingress Reflection Tests", func() {
 				It("the remote object should be present", func() {
 					remoteAfter := GetIngress(RemoteNamespace)
 					Expect(remoteAfter).ToNot(BeNil())
+				})
+			})
+		})
+
+		Describe("ShadowIngressStatus handling", func() {
+			var shadowName string
+
+			GetShadow := func() (*offloadingv1beta1.ShadowIngressStatus, error) {
+				return liqoClient.OffloadingV1beta1().ShadowIngressStatuses(LocalNamespace).Get(ctx, shadowName, metav1.GetOptions{})
+			}
+
+			// CreateStaleShadow creates a ShadowIngressStatus with an outdated load balancer status.
+			CreateStaleShadow := func() {
+				_, errc := liqoClient.OffloadingV1beta1().ShadowIngressStatuses(LocalNamespace).Create(ctx,
+					&offloadingv1beta1.ShadowIngressStatus{
+						ObjectMeta: metav1.ObjectMeta{Name: shadowName, Namespace: LocalNamespace, Labels: map[string]string{
+							forge.LiqoOriginClusterIDKey:                  RemoteClusterID,
+							consts.ShadowIngressStatusIngressNameLabelKey: IngressName,
+						}},
+						Spec: offloadingv1beta1.ShadowIngressStatusSpec{
+							IngressName: IngressName,
+							ClusterID:   RemoteClusterID,
+							LoadBalancer: netv1.IngressLoadBalancerStatus{
+								Ingress: []netv1.IngressLoadBalancerIngress{{IP: "10.0.0.1"}},
+							},
+						},
+					}, metav1.CreateOptions{})
+				Expect(errc).ToNot(HaveOccurred())
+			}
+
+			// CreateRemoteWithStatus creates the reflected remote ingress, with the given load balancer IPs in its status.
+			CreateRemoteWithStatus := func(ips ...string) {
+				remote.SetLabels(forge.ReflectionLabels())
+				ForgeIngressSpec(&remote)
+				created := CreateIngress(&remote)
+				for _, ip := range ips {
+					created.Status.LoadBalancer.Ingress = append(created.Status.LoadBalancer.Ingress, netv1.IngressLoadBalancerIngress{IP: ip})
+				}
+				_, erru := client.NetworkingV1().Ingresses(RemoteNamespace).UpdateStatus(ctx, created, metav1.UpdateOptions{})
+				Expect(erru).ToNot(HaveOccurred())
+			}
+
+			BeforeEach(func() {
+				// Server side apply of liqo resources requires a real API server.
+				liqoClient = liqoEnvClient
+				shadowName = forge.ShadowIngressStatusName(IngressName)
+			})
+
+			AfterEach(func() {
+				Expect(liqoEnvClient.OffloadingV1beta1().ShadowIngressStatuses(LocalNamespace).Delete(ctx, shadowName, metav1.DeleteOptions{})).To(
+					Or(BeNil(), WithTransform(kerrors.IsNotFound, BeTrue())))
+			})
+
+			When("the local object belongs to the liqo ingress class", func() {
+				BeforeEach(func() {
+					local.Spec.IngressClassName = ptr.To(forge.LiqoIngressClassName)
+					ForgeIngressSpec(&local)
+					CreateIngress(&local)
+				})
+
+				When("the remote object has a load balancer status", func() {
+					BeforeEach(func() { CreateRemoteWithStatus("1.2.3.4", "5.6.7.8") })
+
+					It("should succeed", func() { Expect(err).ToNot(HaveOccurred()) })
+					It("should create the ShadowIngressStatus", func() {
+						shadow, errg := GetShadow()
+						Expect(errg).ToNot(HaveOccurred())
+						Expect(shadow.Labels).To(HaveKeyWithValue(forge.LiqoOriginClusterIDKey, RemoteClusterID))
+						Expect(shadow.Labels).To(HaveKeyWithValue(consts.ShadowIngressStatusIngressNameLabelKey, IngressName))
+						Expect(shadow.Spec.IngressName).To(Equal(IngressName))
+						Expect(shadow.Spec.ClusterID).To(Equal(RemoteClusterID))
+						Expect(shadow.Spec.LoadBalancer.Ingress).To(ConsistOf(
+							netv1.IngressLoadBalancerIngress{IP: "1.2.3.4"}, netv1.IngressLoadBalancerIngress{IP: "5.6.7.8"}))
+						Expect(shadow.OwnerReferences).To(HaveLen(1))
+						Expect(shadow.OwnerReferences[0].Kind).To(Equal("Node"))
+						Expect(shadow.OwnerReferences[0].Name).To(Equal(LiqoNodeName))
+						Expect(shadow.OwnerReferences[0].UID).ToNot(BeEmpty())
+					})
+
+					When("the ShadowIngressStatus already exists with an outdated status", func() {
+						BeforeEach(CreateStaleShadow)
+
+						It("should succeed", func() { Expect(err).ToNot(HaveOccurred()) })
+						It("should update the ShadowIngressStatus", func() {
+							shadow, errg := GetShadow()
+							Expect(errg).ToNot(HaveOccurred())
+							Expect(shadow.Spec.LoadBalancer.Ingress).To(ConsistOf(
+								netv1.IngressLoadBalancerIngress{IP: "1.2.3.4"}, netv1.IngressLoadBalancerIngress{IP: "5.6.7.8"}))
+						})
+					})
+				})
+
+				When("the remote object has no load balancer status", func() {
+					BeforeEach(func() {
+						CreateRemoteWithStatus()
+						CreateStaleShadow()
+					})
+
+					It("should succeed", func() { Expect(err).ToNot(HaveOccurred()) })
+					It("should delete the ShadowIngressStatus", func() {
+						_, errg := GetShadow()
+						Expect(errg).To(BeNotFound())
+					})
+				})
+			})
+
+			When("the local object does not belong to the liqo ingress class", func() {
+				BeforeEach(func() {
+					ForgeIngressSpec(&local)
+					CreateIngress(&local)
+					CreateRemoteWithStatus("1.2.3.4")
+					CreateStaleShadow()
+				})
+
+				It("should succeed", func() { Expect(err).ToNot(HaveOccurred()) })
+				It("should delete the ShadowIngressStatus", func() {
+					_, errg := GetShadow()
+					Expect(errg).To(BeNotFound())
+				})
+			})
+
+			When("the local object does not exist", func() {
+				BeforeEach(CreateStaleShadow)
+
+				It("should succeed", func() { Expect(err).ToNot(HaveOccurred()) })
+				It("should delete the ShadowIngressStatus", func() {
+					_, errg := GetShadow()
+					Expect(errg).To(BeNotFound())
 				})
 			})
 		})

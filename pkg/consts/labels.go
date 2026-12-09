@@ -47,6 +47,10 @@ const (
 	// NetworkingComponentKey is the label assigned to the Liqo components related to networking.
 	NetworkingComponentKey = "networking.liqo.io/component"
 
+	// ShadowIngressStatusIngressNameLabelKey is the label assigned to ShadowIngressStatus resources,
+	// to identify the local Ingress they refer to.
+	ShadowIngressStatusIngressNameLabelKey = "offloading.liqo.io/ingress-name"
+
 	// podSecurityLabelPrefix is the prefix for pod security admission labels.
 	podSecurityLabelPrefix = "pod-security.kubernetes.io/"
 	// PodSecurityAuditLevelLabel is the label key for pod security audit level.
