@@ -31,16 +31,25 @@ import (
 // The default reflection type is AllowList when not specified.
 func NewGVRReflector(gvr schema.GroupVersionResource, reflectorConfig *offloadingv1beta1.ReflectorConfig,
 	statusSyncEnabled bool) manager.Reflector {
-	reflectionType := reflectorConfig.Type
+	return newGVRReflector(gvr, reflectorConfig, NewNamespacedGVRReflector(gvr, statusSyncEnabled))
+}
+
+// NewCustomResourceReflector builds the reflector described by a custom resource configuration.
+func NewCustomResourceReflector(cfg *offloadingv1beta1.CustomResourceReflectorConfig, statusSyncEnabled bool) manager.Reflector {
+	gvr := cfg.GVR()
+	if !cfg.Optional {
+		return NewGVRReflector(gvr, &cfg.ReflectorConfig, statusSyncEnabled)
+	}
+	return newGVRReflector(gvr, &cfg.ReflectorConfig, newNamespacedGVRReflector(gvr, statusSyncEnabled, optionalInformers))
+}
+
+func newGVRReflector(gvr schema.GroupVersionResource, cfg *offloadingv1beta1.ReflectorConfig,
+	namespaced generic.NamespacedReflectorFactoryFunc) manager.Reflector {
+	reflectionType := cfg.Type
 	if reflectionType == "" {
 		reflectionType = offloadingv1beta1.AllowList
 	}
 
 	name := fmt.Sprintf("CustomResource[%s]", gvr.String())
-	return generic.NewReflector(name,
-		NewNamespacedGVRReflector(gvr, statusSyncEnabled),
-		generic.WithoutFallback(),
-		reflectorConfig.NumWorkers,
-		reflectionType,
-		generic.ConcurrencyModeLeader)
+	return generic.NewReflector(name, namespaced, generic.WithoutFallback(), cfg.NumWorkers, reflectionType, generic.ConcurrencyModeLeader)
 }

@@ -66,6 +66,10 @@ type CustomResourceReflectorConfig struct {
 	// causing infinite reconciles and stress on the API server. Set this to "true" only if you are sure no multiple providers
 	// will compete with the status.
 	StatusSync bool `json:"statusSync,omitempty"`
+	// Optional allows namespace reflection to start without waiting for this GVR's caches to sync.
+	// Unavailable or forbidden reads are retried independently; permissions are unchanged.
+	// +kubebuilder:default=false
+	Optional bool `json:"optional,omitempty"`
 	// ReflectorConfig contains the common reflector configuration (workers, type).
 	ReflectorConfig `json:",inline"`
 }
