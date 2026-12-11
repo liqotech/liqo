@@ -15,6 +15,8 @@
 package options
 
 import (
+	"time"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
@@ -47,6 +49,15 @@ type ReflectorOpts struct {
 	HandlerFactory func(Keyer, ...EventFilter) cache.ResourceEventHandler
 
 	Ready func() bool
+
+	// NamespaceMapped returns whether a local namespace is currently mapped to a remote namespace
+	// in accepted phase. An error indicates that the mapping state is uncertain. It may be nil if the
+	// information is not available.
+	NamespaceMapped func(namespace string) (bool, error)
+
+	// FallbackGracePeriod is the delay before the items of a stopped namespace are re-enqueued for
+	// fallback processing. A zero value disables the delay (immediate re-enqueue).
+	FallbackGracePeriod time.Duration
 }
 
 // New returns a new ReflectorOpts object.
@@ -69,6 +80,19 @@ func (ro *ReflectorOpts) WithReadinessFunc(ready func() bool) *ReflectorOpts {
 // WithEventBroadcaster configures the event broadcaster of the NamespacedOpts.
 func (ro *ReflectorOpts) WithEventBroadcaster(broadcaster record.EventBroadcaster) *ReflectorOpts {
 	ro.EventBroadcaster = broadcaster
+	return ro
+}
+
+// WithNamespaceMappedFunc configures the function reporting whether a namespace is currently mapped.
+func (ro *ReflectorOpts) WithNamespaceMappedFunc(mapped func(namespace string) (bool, error)) *ReflectorOpts {
+	ro.NamespaceMapped = mapped
+	return ro
+}
+
+// WithFallbackGracePeriod configures the delay before the items of a stopped namespace are re-enqueued
+// for fallback processing. A zero value disables the delay (immediate re-enqueue).
+func (ro *ReflectorOpts) WithFallbackGracePeriod(period time.Duration) *ReflectorOpts {
+	ro.FallbackGracePeriod = period
 	return ro
 }
 

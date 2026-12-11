@@ -69,6 +69,9 @@ type InitConfig struct {
 	DisableIPReflection  bool
 	LocalPodCIDRs        []string
 	InformerResyncPeriod time.Duration
+	// FallbackGracePeriod is the delay before the items of a stopped namespace are re-enqueued for
+	// fallback processing. An explicit zero disables the delay (immediate re-enqueue).
+	FallbackGracePeriod time.Duration
 
 	ReflectorsConfigs map[resources.ResourceReflected]offloadingv1beta1.ReflectorConfig
 	CustomResources   []offloadingv1beta1.CustomResourceReflectorConfig
@@ -173,7 +176,8 @@ func NewLiqoProvider(ctx context.Context, cfg *InitConfig, eb record.EventBroadc
 		With(storage.NewPersistentVolumeClaimReflector(cfg.VirtualStorageClassName, cfg.RemoteRealStorageClassName,
 			cfg.EnableStorage, ptr.To(cfg.ReflectorsConfigs[resources.PersistentVolumeClaim]))).
 		With(event.NewEventReflector(ptr.To(cfg.ReflectorsConfigs[resources.Event]))).
-		WithNamespaceHandler(namespacemap.NewHandler(localLiqoClient, cfg.Namespace, cfg.InformerResyncPeriod))
+		WithNamespaceHandler(namespacemap.NewHandler(localLiqoClient, cfg.Namespace, cfg.InformerResyncPeriod)).
+		WithFallbackGracePeriod(cfg.FallbackGracePeriod)
 
 	if !cfg.DisableIPReflection {
 		reflectionManager.With(exposition.NewEndpointSliceReflector(cfg.LocalPodCIDRs, ptr.To(cfg.ReflectorsConfigs[resources.EndpointSlice])))
@@ -205,7 +209,9 @@ func NewLiqoProvider(ctx context.Context, cfg *InitConfig, eb record.EventBroadc
 		reflectionManager.With(custom.NewGVRReflector(gvr, &cr.ReflectorConfig, statusSyncEnabled))
 	}
 
-	reflectionManager.Start(ctx)
+	if err := reflectionManager.Start(ctx); err != nil {
+		return nil, errors.Wrap(err, "failed to start the reflection manager")
+	}
 
 	return &LiqoProvider{
 		reflectionManager: reflectionManager,
