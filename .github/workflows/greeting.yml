@@ -4,6 +4,9 @@ on:
     types:
       - opened
 
+permissions:
+  contents: read
+
 jobs:
   greeting:
     name: Issue a greeting comment upon PR
