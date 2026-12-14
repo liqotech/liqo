@@ -15,6 +15,9 @@
 package options
 
 import (
+	"context"
+	"time"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
@@ -100,6 +103,10 @@ type NamespacedOpts struct {
 
 	ForgingOpts    *forge.ForgingOpts
 	ReflectionType offloadingv1beta1.ReflectionType
+
+	// InformerContext and InformerResyncPeriod govern informers started outside the shared factories.
+	InformerContext      context.Context
+	InformerResyncPeriod time.Duration
 }
 
 // NewNamespaced returns a new NamespacedOpts object.
@@ -178,6 +185,13 @@ func (ro *NamespacedOpts) WithForgingOpts(opts *forge.ForgingOpts) *NamespacedOp
 // WithReflectionType configures the reflection type of the NamespacedOpts.
 func (ro *NamespacedOpts) WithReflectionType(reflectionType offloadingv1beta1.ReflectionType) *NamespacedOpts {
 	ro.ReflectionType = reflectionType
+	return ro
+}
+
+// WithInformerContext configures the lifetime and resync period of independent namespace informers.
+func (ro *NamespacedOpts) WithInformerContext(ctx context.Context, period time.Duration) *NamespacedOpts {
+	ro.InformerContext = ctx
+	ro.InformerResyncPeriod = period
 	return ro
 }
 

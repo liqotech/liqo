@@ -181,28 +181,13 @@ func NewLiqoProvider(ctx context.Context, cfg *InitConfig, eb record.EventBroadc
 
 	for i := range cfg.CustomResources {
 		cr := &cfg.CustomResources[i]
-		gvr := cr.GVR()
-		available, statusSubresource, err := discoverGVR(localClient, gvr)
+		reflector, err := customResourceReflector(localClient, cr)
 		if err != nil {
-			return nil, errors.Wrapf(err, "failed to discover custom resource %s", gvr)
+			return nil, err
 		}
-		if !available {
-			klog.Warningf("Skipping custom resource reflector for %s: CRD not found in the local cluster", gvr)
-			continue
+		if reflector != nil {
+			reflectionManager.With(reflector)
 		}
-		// The status sync is performed only when explicitly requested, and only if the
-		// CRD exposes the status subresource (probed once through API discovery).
-		statusSyncEnabled := cr.StatusSync && statusSubresource
-		if cr.StatusSync && !statusSubresource {
-			klog.Warningf("Status sync requested for custom resource %s, but the CRD does not expose the status subresource: disabling it", gvr)
-		}
-		reflectionType := cr.Type
-		if reflectionType == "" {
-			reflectionType = offloadingv1beta1.AllowList
-		}
-		klog.Infof("Registering custom resource reflector for %s (workers=%d, type=%s, statusSync=%t)",
-			gvr, cr.NumWorkers, reflectionType, statusSyncEnabled)
-		reflectionManager.With(custom.NewGVRReflector(gvr, &cr.ReflectorConfig, statusSyncEnabled))
 	}
 
 	reflectionManager.Start(ctx)
@@ -216,6 +201,32 @@ func NewLiqoProvider(ctx context.Context, cfg *InitConfig, eb record.EventBroadc
 // PodHandler returns an handler to interact with the pods offloaded to the remote cluster.
 func (p *LiqoProvider) PodHandler() workload.PodHandler {
 	return p.podHandler
+}
+
+func customResourceReflector(local kubernetes.Interface, cr *offloadingv1beta1.CustomResourceReflectorConfig) (manager.Reflector, error) {
+	gvr := cr.GVR()
+	var statusSync bool
+	// Required resources retain the startup discovery check. Optional resources
+	// only need discovery to verify local /status support; list/watch access is
+	// determined by the actual namespaced request on each cluster.
+	if !cr.Optional || cr.StatusSync {
+		available, statusSubresource, err := discoverGVR(local, gvr)
+		switch {
+		case err != nil && !cr.Optional:
+			return nil, errors.Wrapf(err, "failed to discover custom resource %s", gvr)
+		case err != nil:
+			klog.Warningf("Cannot verify /status for optional custom resource %s: disabling status sync: %v", gvr, err)
+		case !available && !cr.Optional:
+			klog.Warningf("Skipping custom resource reflector for %s: CRD not found in the local cluster", gvr)
+			return nil, nil
+		case cr.StatusSync && !statusSubresource:
+			klog.Warningf("Status sync requested for custom resource %s, but /status is not served: disabling status sync", gvr)
+		default:
+			statusSync = cr.StatusSync && statusSubresource
+		}
+	}
+	klog.InfoS("Registering custom resource reflector", "resource", gvr, "workers", cr.NumWorkers, "optional", cr.Optional, "statusSync", statusSync)
+	return custom.NewCustomResourceReflector(cr, statusSync), nil
 }
 
 func isSATokenAPISupport(localClient kubernetes.Interface) (bool, error) {

@@ -420,9 +420,11 @@ offloading:
     # Spec is synced local→remote and status remote→local (opt-in via statusSync). Default empty (feature off).
     # CRDs must already exist on both clusters; Liqo does not install them.
     # Default reflection type per entry is "AllowList" (annotate instances with liqo.io/allow-reflection: "true").
+    # By default, namespace reflection waits for this GVR's caches to sync. With optional: true, unavailable or
+    # forbidden reads are retried without blocking other reflectors. This grants no additional permissions.
     # WARNING: if consumer is peered with multiple providers serving the offloaded namespace, the reflectors may
     # compete writing the local status, causing infinite reconciles and stress on the API server.
-    # Set this to "true" only if you are sure no multiple providers will compete with the status
+    # Set statusSync to "true" only if you are sure no multiple providers will compete with the status
     # and if the CRD expose the status subresource.
     # Example:
     # customResources:
@@ -432,6 +434,7 @@ offloading:
     #   workers: 2
     #   type: AllowList
     #   statusSync: false
+    #   optional: false
     customResources: []
 
 storage:

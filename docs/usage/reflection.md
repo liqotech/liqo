@@ -227,7 +227,8 @@ offloading:
         resource: widgets   # plural resource name
         workers: 2
         type: AllowList     # recommended default
-        statusSync: true     # opt-in, see "Status synchronization"
+        statusSync: true    # opt-in, see "Status synchronization"
+        optional: true      # retry independently; default: false
 ```
 
 Then upgrade Liqo on the **consumer** cluster (VK config + RBAC) and ensure the **provider** tenant permissions include the same GVRs (the chart templates the remote Virtual Kubelet ClusterRole from the same list when Liqo is installed/upgraded there).
@@ -239,6 +240,16 @@ metadata:
   annotations:
     liqo.io/allow-reflection: "true"
 ```
+
+### Namespace readiness
+
+Each GVR is required unless you set `optional: true`. By default, reflection in an offloaded namespace waits for the required GVR's local and remote caches to sync. If the Virtual Kubelet cannot list the resource in that namespace, other reflectors in the namespace can be held up.
+
+Set `optional: true` when a GVR is intentionally readable in some offloaded namespaces but not others. For example, if the VK can list `widgets` in namespace A but not B, widgets still reflect in A, and pods and other resources can start reflecting in B. The VK retries in B with backoff and starts reflecting existing widgets once both caches sync, without a restart. No extra permissions are granted.
+
+Both clusters are still expected to serve the CRD. Optional spec reflection does not require discovery at startup. If you also request `statusSync`, the VK checks the local `/status` subresource at startup; if it cannot verify support, spec reflection continues but status sync is disabled for that VK run.
+
+On an existing installation, update the consumer's `VkOptionsTemplate` CRD, controller manager, and VK image before enabling `optional`. An older CRD cannot store the field, and an older VK cannot parse the optional setting.
 
 ### Status synchronization
 
