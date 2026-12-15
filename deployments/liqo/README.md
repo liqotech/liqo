@@ -9,7 +9,9 @@
 | authentication.awsConfig.clusterName | string | `""` | Name of the EKS cluster. |
 | authentication.awsConfig.region | string | `""` | AWS region where the clsuter is runnnig. |
 | authentication.awsConfig.secretAccessKey | string | `""` | SecretAccessKey for the Liqo user. |
+| authentication.awsConfig.trustedPrincipals | object | `{}` | ARN of the IAM principal allowed to assume the roles issued to each consumer cluster, in the form "clusterID: arn". Used only when useIAMRoles is enabled. |
 | authentication.awsConfig.useExistingSecret | bool | `false` | Use an existing secret to configure the AWS credentials. |
+| authentication.awsConfig.useIAMRoles | bool | `false` | Authenticate the consumer clusters with IAM roles and EKS access entries, rather than with IAM users and access keys. |
 | authentication.defaultResourceSliceClass | string | `""` | The ResourceSlice class assigned by the provider to the ResourceSlices that do not request an explicit one. The resolved class is recorded once, hence changing this value only affects the ResourceSlices created afterwards. Leave empty to keep handling them with the built-in default class. |
 | authentication.defaultResourceSliceClassEnabled | bool | `true` | Enable the built-in default ResourceSlice class. When set to false, the provider denies ResourceSlices that use the "default" class, so consumers must use an explicit, provider-approved ResourceSlice class. |
 | authentication.enabled | bool | `true` | Enable/Disable the authentication module. |
@@ -38,6 +40,7 @@
 | controllerManager.pod.priorityClassName | string | `""` | PriorityClassName (https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/#pod-priority) for the controller-manager pod. |
 | controllerManager.pod.resources | object | `{"limits":{},"requests":{}}` | Resource requests and limits (https://kubernetes.io/docs/user-guide/compute-resources/) for the controller-manager pod. |
 | controllerManager.replicas | int | `1` | The number of controller-manager instances to run, which can be increased for active/passive high availability. |
+| controllerManager.serviceAccount.annotations | object | `{}` | Annotations for the controller-manager service account. |
 | crdReplicator.image.name | string | `"ghcr.io/liqotech/crd-replicator"` | Image repository for the crdReplicator pod. |
 | crdReplicator.image.version | string | `""` | Custom version for the crdReplicator image. If not specified, the global tag is used. |
 | crdReplicator.metrics.podMonitor.enabled | bool | `false` | Enable/Disable the creation of a Prometheus podmonitor. Turn on this flag when the Prometheus Operator runs in your cluster |
@@ -49,6 +52,7 @@
 | crdReplicator.pod.labels | object | `{}` | Labels for the crdReplicator pod. |
 | crdReplicator.pod.priorityClassName | string | `""` | PriorityClassName (https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/#pod-priority) for the crdReplicator pod. |
 | crdReplicator.pod.resources | object | `{"limits":{},"requests":{}}` | Resource requests and limits (https://kubernetes.io/docs/user-guide/compute-resources/) for the crdReplicator pod. |
+| crdReplicator.serviceAccount.annotations | object | `{}` | Annotations for the crdReplicator service account. |
 | discovery.config.clusterID | string | `""` | Specify an unique ID for your cluster. This ID is used to identify your cluster in the peering process. |
 | discovery.config.clusterLabels | object | `{}` | A set of labels that characterizes the local cluster when exposed remotely as a virtual node. It is suggested to specify the distinguishing characteristics that may be used to decide whether to offload pods on this cluster. |
 | fullnameOverride | string | `""` | Override the standard full name used by Helm and associated to Kubernetes/Liqo resources. |
@@ -237,6 +241,7 @@
 | virtualKubelet.metrics.podMonitor.scrapeTimeout | string | `""` | Setup pod monitor scrape timeout. If empty, Prometheus uses the global scrape timeout (https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api.md#endpoint). |
 | virtualKubelet.metrics.port | int | `5872` | Port used to expose metrics. |
 | virtualKubelet.replicas | int | `1` | The number of virtual kubelet instances to run, which can be increased for active/passive high availability. |
+| virtualKubelet.serviceAccount.annotations | object | `{}` | Annotations for the virtual kubelet service accounts. |
 | virtualKubelet.virtualNode.extra.annotations | object | `{}` | Extra annotations for the virtual node. |
 | virtualKubelet.virtualNode.extra.labels | object | `{}` | Extra labels for the virtual node. |
 | webhook.failurePolicy | string | `"Fail"` | Webhook failure policy, either Ignore or Fail. |

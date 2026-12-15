@@ -276,6 +276,8 @@ authentication:
   # AWS-specific configuration for the local cluster and the Liqo user.
   # This user should be able (1) to create new IAM users, (2) to create new programmatic access
   # credentials, and (3) to describe EKS clusters.
+  # When "useIAMRoles" is enabled, Liqo creates IAM roles and EKS access entries instead, and the access key can be omitted
+  # to use the credentials of the controller-manager pod (i.e., IRSA or EKS Pod Identity).
   # NOTE: set it only if running on EKS, otherwise let this fields with the default value
   awsConfig:
     # -- Use an existing secret to configure the AWS credentials.
@@ -288,6 +290,11 @@ authentication:
     region: ""
     # -- Name of the EKS cluster.
     clusterName: ""
+    # -- Authenticate the consumer clusters with IAM roles and EKS access entries, rather than with IAM users and access keys.
+    useIAMRoles: false
+    # -- ARN of the IAM principal allowed to assume the roles issued to each consumer cluster, in the form "clusterID: arn".
+    # Used only when useIAMRoles is enabled.
+    trustedPrincipals: {}
   # To use an existing secret instead of setting the secrets in values file:
   # awsConfig:
   #   useExistingSecret: true
@@ -464,6 +471,9 @@ common:
 controllerManager:
   # -- The number of controller-manager instances to run, which can be increased for active/passive high availability.
   replicas: 1
+  serviceAccount:
+    # -- Annotations for the controller-manager service account.
+    annotations: {}
   pod:
     # -- Annotations for the controller-manager pod.
     annotations: {}
@@ -633,6 +643,9 @@ ipam:
     - "172.16.0.0/12"
 
 crdReplicator:
+  serviceAccount:
+    # -- Annotations for the crdReplicator service account.
+    annotations: {}
   pod:
     # -- Annotations for the crdReplicator pod.
     annotations: {}
@@ -744,6 +757,9 @@ telemetry:
 virtualKubelet:
   # -- The number of virtual kubelet instances to run, which can be increased for active/passive high availability.
   replicas: 1
+  serviceAccount:
+    # -- Annotations for the virtual kubelet service accounts.
+    annotations: {}
   image:
     # -- Image repository for the virtual kubelet pod.
     name: "ghcr.io/liqotech/virtual-kubelet"

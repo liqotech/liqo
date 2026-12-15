@@ -114,10 +114,12 @@ func getExpireTime(secret *v1.Secret) int64 {
 }
 
 func (certManager *identityManager) isAwsIdentity(secret *v1.Secret) bool {
-	data := secret.Data
-	keys := []string{AwsAccessKeyIDSecretKey, AwsSecretAccessKeySecretKey, AwsRegionSecretKey, AwsEKSClusterIDSecretKey, AwsIAMUserArnSecretKey}
+	keys := []string{AwsRegionSecretKey, AwsEKSClusterIDSecretKey}
+	if len(secret.Data[AwsIAMRoleArnSecretKey]) == 0 {
+		keys = append(keys, AwsAccessKeyIDSecretKey, AwsSecretAccessKeySecretKey, AwsIAMUserArnSecretKey)
+	}
 	for i := range keys {
-		if _, ok := data[keys[i]]; !ok {
+		if _, ok := secret.Data[keys[i]]; !ok {
 			return false
 		}
 	}

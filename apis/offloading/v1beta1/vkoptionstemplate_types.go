@@ -37,10 +37,13 @@ type VkOptionsTemplateSpec struct {
 	ExtraLabels             map[string]string               `json:"extraLabels,omitempty"`
 	NodeExtraAnnotations    map[string]string               `json:"nodeExtraAnnotations,omitempty"`
 	NodeExtraLabels         map[string]string               `json:"nodeExtraLabels,omitempty"`
-	Replicas                *int32                          `json:"replicas,omitempty"`
-	ImagePullSecrets        []corev1.LocalObjectReference   `json:"imagePullSecrets,omitempty"`
-	PullPolicy              corev1.PullPolicy               `json:"pullPolicy,omitempty"`
-	Tolerations             []corev1.Toleration             `json:"tolerations,omitempty"`
+	// ServiceAccountExtraAnnotations are added to the ServiceAccount of the virtual kubelet.
+	ServiceAccountExtraAnnotations map[string]string `json:"serviceAccountExtraAnnotations,omitempty"`
+
+	Replicas         *int32                        `json:"replicas,omitempty"`
+	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
+	PullPolicy       corev1.PullPolicy             `json:"pullPolicy,omitempty"`
+	Tolerations      []corev1.Toleration           `json:"tolerations,omitempty"`
 }
 
 // ReflectorConfig contains configuration parameters of the reflector.

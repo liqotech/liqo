@@ -110,6 +110,7 @@ func (r *VirtualNodeReconciler) ensureVirtualKubeletDeploymentPresence(
 		if err := controllerutil.SetControllerReference(virtualNode, vkServiceAccount, r.Scheme); err != nil {
 			return fmt.Errorf("setting the owner reference on the virtual-kubelet ServiceAccount: %w", err)
 		}
+		mapsutil.SmartMergeAnnotations(vkServiceAccount, vkOpts.Spec.ServiceAccountExtraAnnotations)
 		return nil
 	})
 	if err != nil {

@@ -23,6 +23,8 @@ import (
 
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/aws/aws-sdk-go/aws/credentials"
+	"github.com/aws/aws-sdk-go/aws/credentials/stscreds"
+	"github.com/aws/aws-sdk-go/aws/endpoints"
 	"github.com/aws/aws-sdk-go/aws/session"
 	v1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -36,6 +38,9 @@ import (
 
 	liqov1beta1 "github.com/liqotech/liqo/apis/core/v1beta1"
 )
+
+// awsRoleSessionName identifies the Liqo sessions in the AWS audit logs.
+const awsRoleSessionName = "liqo"
 
 type tokenManager interface {
 	start(ctx context.Context)
@@ -165,32 +170,7 @@ func (tokMan *iamTokenManager) storeToken(remoteCluster liqov1beta1.ClusterID, t
 }
 
 func getIAMBearerToken(secret *v1.Secret, remoteCluster liqov1beta1.ClusterID) (*token.Token, error) {
-	region, err := getValue(secret, AwsRegionSecretKey, remoteCluster)
-	if err != nil {
-		klog.Error(err)
-		return nil, err
-	}
-
-	accessKeyID, err := getValue(secret, AwsAccessKeyIDSecretKey, remoteCluster)
-	if err != nil {
-		klog.Error(err)
-		return nil, err
-	}
-
-	secretAccessKey, err := getValue(secret, AwsSecretAccessKeySecretKey, remoteCluster)
-	if err != nil {
-		klog.Error(err)
-		return nil, err
-	}
-
-	// start a new AWS session
-	sessRemote, err := session.NewSession(&aws.Config{
-		Region: aws.String(string(region)),
-		Credentials: credentials.NewStaticCredentialsFromCreds(credentials.Value{
-			AccessKeyID:     string(accessKeyID),
-			SecretAccessKey: string(secretAccessKey),
-		}),
-	})
+	sessRemote, err := getRemoteSession(secret, remoteCluster)
 	if err != nil {
 		klog.Error(err)
 		return nil, err
@@ -202,10 +182,61 @@ func getIAMBearerToken(secret *v1.Secret, remoteCluster liqov1beta1.ClusterID) (
 		return nil, err
 	}
 
+	return getSessionBearerToken(sessRemote, string(eksClusterID))
+}
+
+// getRemoteSession returns the AWS session to access the remote cluster, depending on the kind of identity in the secret.
+func getRemoteSession(secret *v1.Secret, remoteCluster liqov1beta1.ClusterID) (*session.Session, error) {
+	region, err := getValue(secret, AwsRegionSecretKey, remoteCluster)
+	if err != nil {
+		return nil, err
+	}
+
+	if roleArn := secret.Data[AwsIAMRoleArnSecretKey]; len(roleArn) > 0 {
+		// The role is assumed with the credentials of the pod (IRSA or EKS Pod Identity).
+		sess, err := session.NewSession(&aws.Config{
+			Region:              aws.String(string(region)),
+			STSRegionalEndpoint: endpoints.RegionalSTSEndpoint,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return assumeRole(sess, string(roleArn)), nil
+	}
+
+	accessKeyID, err := getValue(secret, AwsAccessKeyIDSecretKey, remoteCluster)
+	if err != nil {
+		return nil, err
+	}
+
+	secretAccessKey, err := getValue(secret, AwsSecretAccessKeySecretKey, remoteCluster)
+	if err != nil {
+		return nil, err
+	}
+
+	return session.NewSession(&aws.Config{
+		Region: aws.String(string(region)),
+		Credentials: credentials.NewStaticCredentialsFromCreds(credentials.Value{
+			AccessKeyID:     string(accessKeyID),
+			SecretAccessKey: string(secretAccessKey),
+		}),
+	})
+}
+
+// assumeRole returns a copy of the session that uses the temporary credentials of the given role.
+func assumeRole(sess *session.Session, roleArn string) *session.Session {
+	return sess.Copy(&aws.Config{
+		Credentials: stscreds.NewCredentials(sess, roleArn, func(provider *stscreds.AssumeRoleProvider) {
+			provider.RoleSessionName = awsRoleSessionName
+		}),
+	})
+}
+
+func getSessionBearerToken(sess *session.Session, eksClusterID string) (*token.Token, error) {
 	// set token options
 	opts := &token.GetTokenOptions{
-		ClusterID: string(eksClusterID),
-		Session:   sessRemote,
+		ClusterID: eksClusterID,
+		Session:   sess,
 	}
 
 	gen, err := token.NewGenerator(true, false)

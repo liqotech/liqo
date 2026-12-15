@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"regexp"
 
 	"github.com/aws/aws-sdk-go/aws"
@@ -26,7 +27,9 @@ import (
 	"github.com/aws/aws-sdk-go/aws/credentials"
 	"github.com/aws/aws-sdk-go/aws/session"
 	"github.com/aws/aws-sdk-go/service/eks"
+	"github.com/aws/aws-sdk-go/service/eks/eksiface"
 	"github.com/aws/aws-sdk-go/service/iam"
+	"github.com/aws/aws-sdk-go/service/iam/iamiface"
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -52,6 +55,9 @@ type iamIdentityProvider struct {
 	localAwsConfig *LocalAwsConfig
 	cl             client.Client
 	localClusterID string
+
+	iamSvc iamiface.IAMAPI
+	eksSvc eksiface.EKSAPI
 }
 
 type mapUser struct {
@@ -61,19 +67,24 @@ type mapUser struct {
 }
 
 func (identityProvider *iamIdentityProvider) init(ctx context.Context) error {
-	sess, err := session.NewSession(&aws.Config{
-		Region: aws.String(identityProvider.localAwsConfig.AwsRegion),
-		Credentials: credentials.NewStaticCredentialsFromCreds(credentials.Value{
+	awsConfig := &aws.Config{Region: aws.String(identityProvider.localAwsConfig.AwsRegion)}
+	if identityProvider.localAwsConfig.hasAccessKey() {
+		awsConfig.Credentials = credentials.NewStaticCredentialsFromCreds(credentials.Value{
 			AccessKeyID:     identityProvider.localAwsConfig.AwsAccessKeyID,
 			SecretAccessKey: identityProvider.localAwsConfig.AwsSecretAccessKey,
-		}),
-	})
+		})
+	}
+
+	// Without an access key, the session relies on the credentials of the pod (IRSA or EKS Pod Identity).
+	sess, err := session.NewSession(awsConfig)
 	if err != nil {
 		klog.Error(err)
 		return err
 	}
+	identityProvider.iamSvc = iam.New(sess)
+	identityProvider.eksSvc = eks.New(sess)
 
-	eksCluster, err := identityProvider.getEksClusterInfo(ctx, sess)
+	eksCluster, err := identityProvider.getEksClusterInfo(ctx)
 	if err != nil {
 		klog.Error(err)
 		return err
@@ -104,19 +115,39 @@ func (identityProvider *iamIdentityProvider) GetRemoteCertificate(ctx context.Co
 		return response, err
 	}
 
-	response = &responsetypes.SigningRequestResponse{
-		ResponseType: responsetypes.SigningRequestResponseIAM,
-		AwsIdentityResponse: responsetypes.AwsIdentityResponse{
-			IamUserArn:                         string(secret.Data[AwsIAMUserArnSecretKey]),
-			AccessKeyID:                        string(secret.Data[AwsAccessKeyIDSecretKey]),
-			SecretAccessKey:                    string(secret.Data[AwsSecretAccessKeySecretKey]),
-			EksClusterName:                     identityProvider.localAwsConfig.AwsClusterName,
-			EksClusterEndpoint:                 identityProvider.localAwsConfig.AwsClusterEndpoint,
-			EksClusterCertificateAuthorityData: identityProvider.localAwsConfig.AwsClusterCA,
-			Region:                             identityProvider.localAwsConfig.AwsRegion,
-		},
+	if !identityProvider.isUpToDate(&secret, options) {
+		klog.Infof("The AWS identity stored in secret %q does not match the configuration, issuing a new one", client.ObjectKeyFromObject(&secret))
+		return response, kerrors.NewNotFound(corev1.Resource("secrets"), secretName)
 	}
-	return response, nil
+
+	return identityProvider.forgeResponse(&responsetypes.AwsIdentityResponse{
+		IamUserArn:      string(secret.Data[AwsIAMUserArnSecretKey]),
+		IamRoleArn:      string(secret.Data[AwsIAMRoleArnSecretKey]),
+		AccessKeyID:     string(secret.Data[AwsAccessKeyIDSecretKey]),
+		SecretAccessKey: string(secret.Data[AwsSecretAccessKeySecretKey]),
+	}), nil
+}
+
+// isUpToDate checks whether the stored identity is of the configured kind and, for roles, trusts the configured principal.
+func (identityProvider *iamIdentityProvider) isUpToDate(secret *corev1.Secret, options *SigningRequestOptions) bool {
+	if !identityProvider.localAwsConfig.UseIAMRoles {
+		return len(secret.Data[AwsAccessKeyIDSecretKey]) > 0
+	}
+	principal := identityProvider.localAwsConfig.TrustedPrincipals.StringMap[string(options.Cluster)]
+	return len(secret.Data[AwsIAMRoleArnSecretKey]) > 0 && string(secret.Data[awsTrustedPrincipalSecretKey]) == principal
+}
+
+// forgeResponse completes the identity with the information about the local cluster.
+func (identityProvider *iamIdentityProvider) forgeResponse(identity *responsetypes.AwsIdentityResponse) *responsetypes.SigningRequestResponse {
+	identity.EksClusterName = identityProvider.localAwsConfig.AwsClusterName
+	identity.EksClusterEndpoint = identityProvider.localAwsConfig.AwsClusterEndpoint
+	identity.EksClusterCertificateAuthorityData = identityProvider.localAwsConfig.AwsClusterCA
+	identity.Region = identityProvider.localAwsConfig.AwsRegion
+
+	return &responsetypes.SigningRequestResponse{
+		ResponseType:        responsetypes.SigningRequestResponseIAM,
+		AwsIdentityResponse: *identity,
+	}
 }
 
 var nonAlphanumericRegex = regexp.MustCompile(`[^a-zA-Z0-9 ]+`)
@@ -127,20 +158,6 @@ func clearString(str string) string {
 
 func (identityProvider *iamIdentityProvider) ApproveSigningRequest(ctx context.Context,
 	options *SigningRequestOptions) (response *responsetypes.SigningRequestResponse, err error) {
-	sess, err := session.NewSession(&aws.Config{
-		Region: aws.String(identityProvider.localAwsConfig.AwsRegion),
-		Credentials: credentials.NewStaticCredentialsFromCreds(credentials.Value{
-			AccessKeyID:     identityProvider.localAwsConfig.AwsAccessKeyID,
-			SecretAccessKey: identityProvider.localAwsConfig.AwsSecretAccessKey,
-		}),
-	})
-	if err != nil {
-		klog.Error(err)
-		return response, err
-	}
-
-	iamSvc := iam.New(sess)
-
 	var username string
 	var organization string
 
@@ -161,17 +178,17 @@ func (identityProvider *iamIdentityProvider) ApproveSigningRequest(ctx context.C
 		return response, fmt.Errorf("identity type %v not supported", options.IdentityType)
 	}
 
-	// the IAM username has to have <= 64 characters
+	// the IAM user and role names have to have <= 64 characters
 	s := fmt.Sprintf("%s-%s-%s", username, organization, identityProvider.localClusterID)
 	h := sha256.New()
 	_, _ = h.Write([]byte(s))
 	bs := h.Sum(nil)
 	bsStr := clearString(base64.StdEncoding.EncodeToString(bs))
-	iamUsername := fmt.Sprintf("liqo-%s", bsStr)
-	if len(iamUsername) > 63 {
-		iamUsername = iamUsername[:63]
+	iamName := fmt.Sprintf("liqo-%s", bsStr)
+	if len(iamName) > 63 {
+		iamName = iamName[:63]
 	}
-	klog.Infof("IAM username: %s", iamUsername)
+	klog.Infof("IAM identity name: %s", iamName)
 	tags := map[string]string{
 		localClusterIDTagKey:  identityProvider.localClusterID,
 		remoteClusterIDTagKey: string(options.Cluster),
@@ -182,13 +199,17 @@ func (identityProvider *iamIdentityProvider) ApproveSigningRequest(ctx context.C
 		tags[consts.ResourceSliceNameLabelKey] = options.ResourceSlice.Name
 	}
 
-	userArn, err := identityProvider.ensureIamUser(ctx, iamSvc, iamUsername, tags)
+	if identityProvider.localAwsConfig.UseIAMRoles {
+		return identityProvider.approveWithRole(ctx, options, iamName, username, organization, tags)
+	}
+
+	userArn, err := identityProvider.ensureIamUser(ctx, iamName, tags)
 	if err != nil {
 		klog.Error(err)
 		return response, err
 	}
 
-	accessKey, err := identityProvider.ensureIamAccessKey(ctx, iamSvc, iamUsername)
+	accessKey, err := identityProvider.ensureIamAccessKey(ctx, iamName)
 	if err != nil {
 		klog.Error(err)
 		return response, err
@@ -199,25 +220,20 @@ func (identityProvider *iamIdentityProvider) ApproveSigningRequest(ctx context.C
 		return response, err
 	}
 
-	if _, err = identityProvider.storeRemoteCertificate(ctx,
-		*accessKey.AccessKeyId, *accessKey.SecretAccessKey, userArn,
-		options); err != nil {
+	if err = identityProvider.storeRemoteIdentity(ctx, options, map[string][]byte{
+		AwsAccessKeyIDSecretKey:     []byte(*accessKey.AccessKeyId),
+		AwsSecretAccessKeySecretKey: []byte(*accessKey.SecretAccessKey),
+		AwsIAMUserArnSecretKey:      []byte(userArn),
+	}); err != nil {
 		klog.Error(err)
 		return response, err
 	}
 
-	return &responsetypes.SigningRequestResponse{
-		ResponseType: responsetypes.SigningRequestResponseIAM,
-		AwsIdentityResponse: responsetypes.AwsIdentityResponse{
-			IamUserArn:                         userArn,
-			AccessKeyID:                        *accessKey.AccessKeyId,
-			SecretAccessKey:                    *accessKey.SecretAccessKey,
-			EksClusterName:                     identityProvider.localAwsConfig.AwsClusterName,
-			EksClusterEndpoint:                 identityProvider.localAwsConfig.AwsClusterEndpoint,
-			EksClusterCertificateAuthorityData: identityProvider.localAwsConfig.AwsClusterCA,
-			Region:                             identityProvider.localAwsConfig.AwsRegion,
-		},
-	}, nil
+	return identityProvider.forgeResponse(&responsetypes.AwsIdentityResponse{
+		IamUserArn:      userArn,
+		AccessKeyID:     *accessKey.AccessKeyId,
+		SecretAccessKey: *accessKey.SecretAccessKey,
+	}), nil
 }
 
 func (identityProvider *iamIdentityProvider) ForgeAuthParams(ctx context.Context,
@@ -246,6 +262,7 @@ func (identityProvider *iamIdentityProvider) ForgeAuthParams(ctx context.Context
 		APIServer: apiServer,
 		AwsConfig: &authv1beta1.AwsConfig{
 			AwsUserArn:         resp.AwsIdentityResponse.IamUserArn,
+			AwsRoleArn:         resp.AwsIdentityResponse.IamRoleArn,
 			AwsAccessKeyID:     resp.AwsIdentityResponse.AccessKeyID,
 			AwsSecretAccessKey: resp.AwsIdentityResponse.SecretAccessKey,
 			AwsRegion:          resp.AwsIdentityResponse.Region,
@@ -255,30 +272,20 @@ func (identityProvider *iamIdentityProvider) ForgeAuthParams(ctx context.Context
 }
 
 func (identityProvider *iamIdentityProvider) ensureIamUser(ctx context.Context,
-	iamSvc *iam.IAM, username string, tags map[string]string) (string, error) {
-	iamTags := make([]*iam.Tag, len(tags))
-	i := 0
-	for k, v := range tags {
-		iamTags[i] = &iam.Tag{
-			Key:   aws.String(k),
-			Value: aws.String(v),
-		}
-		i++
-	}
-
+	username string, tags map[string]string) (string, error) {
 	createUser := &iam.CreateUserInput{
 		UserName: aws.String(username),
-		Tags:     iamTags,
+		Tags:     forgeIamTags(tags),
 	}
 
-	createUserResult, err := iamSvc.CreateUserWithContext(ctx, createUser)
+	createUserResult, err := identityProvider.iamSvc.CreateUserWithContext(ctx, createUser)
 	if err != nil {
 		// ignore already exists error
 		if aerr, ok := err.(awserr.Error); ok { //nolint:errorlint // aws does not export a specific error type
 			if aerr.Code() == iam.ErrCodeEntityAlreadyExistsException {
 				klog.Warningf("IAM user %v already exists, Liqo will crate a new access key for it", username)
 
-				user, err := identityProvider.getUser(ctx, iamSvc, username)
+				user, err := identityProvider.getUser(ctx, username)
 				if err != nil {
 					klog.Error(err)
 					return "", err
@@ -295,13 +302,12 @@ func (identityProvider *iamIdentityProvider) ensureIamUser(ctx context.Context,
 	return *createUserResult.User.Arn, nil
 }
 
-func (identityProvider *iamIdentityProvider) getUser(ctx context.Context,
-	iamSvc *iam.IAM, username string) (*iam.User, error) {
+func (identityProvider *iamIdentityProvider) getUser(ctx context.Context, username string) (*iam.User, error) {
 	getUserInput := &iam.GetUserInput{
 		UserName: aws.String(username),
 	}
 
-	getUserOutput, err := iamSvc.GetUserWithContext(ctx, getUserInput)
+	getUserOutput, err := identityProvider.iamSvc.GetUserWithContext(ctx, getUserInput)
 	if err != nil {
 		klog.Error(err)
 		return nil, err
@@ -310,13 +316,12 @@ func (identityProvider *iamIdentityProvider) getUser(ctx context.Context,
 	return getUserOutput.User, nil
 }
 
-func (identityProvider *iamIdentityProvider) ensureIamAccessKey(ctx context.Context,
-	iamSvc *iam.IAM, username string) (*iam.AccessKey, error) {
+func (identityProvider *iamIdentityProvider) ensureIamAccessKey(ctx context.Context, username string) (*iam.AccessKey, error) {
 	createAccessKey := &iam.CreateAccessKeyInput{
 		UserName: aws.String(username),
 	}
 
-	createAccessKeyResult, err := iamSvc.CreateAccessKeyWithContext(ctx, createAccessKey)
+	createAccessKeyResult, err := identityProvider.iamSvc.CreateAccessKeyWithContext(ctx, createAccessKey)
 	if err == nil {
 		return createAccessKeyResult.AccessKey, nil
 	}
@@ -326,7 +331,7 @@ func (identityProvider *iamIdentityProvider) ensureIamAccessKey(ctx context.Cont
 		if aerr.Code() == iam.ErrCodeLimitExceededException {
 			klog.Warningf("IAM user %v has reached the limit of access keys, Liqo will delete an existing access key", username)
 			var accessKeyList *iam.ListAccessKeysOutput
-			accessKeyList, err = iamSvc.ListAccessKeysWithContext(ctx, &iam.ListAccessKeysInput{
+			accessKeyList, err = identityProvider.iamSvc.ListAccessKeysWithContext(ctx, &iam.ListAccessKeysInput{
 				UserName: aws.String(username),
 			})
 			if err != nil {
@@ -339,7 +344,7 @@ func (identityProvider *iamIdentityProvider) ensureIamAccessKey(ctx context.Cont
 				return nil, fmt.Errorf("no access key found")
 			}
 			for _, accessKey := range accessKeyList.AccessKeyMetadata {
-				_, err = iamSvc.DeleteAccessKeyWithContext(ctx, &iam.DeleteAccessKeyInput{
+				_, err = identityProvider.iamSvc.DeleteAccessKeyWithContext(ctx, &iam.DeleteAccessKeyInput{
 					AccessKeyId: accessKey.AccessKeyId,
 					UserName:    aws.String(username),
 				})
@@ -349,7 +354,7 @@ func (identityProvider *iamIdentityProvider) ensureIamAccessKey(ctx context.Cont
 				}
 			}
 
-			createAccessKeyResult, err = iamSvc.CreateAccessKeyWithContext(ctx, createAccessKey)
+			createAccessKeyResult, err = identityProvider.iamSvc.CreateAccessKeyWithContext(ctx, createAccessKey)
 		}
 	}
 
@@ -361,15 +366,12 @@ func (identityProvider *iamIdentityProvider) ensureIamAccessKey(ctx context.Cont
 	return createAccessKeyResult.AccessKey, nil
 }
 
-func (identityProvider *iamIdentityProvider) getEksClusterInfo(ctx context.Context,
-	sess *session.Session) (*eks.Cluster, error) {
-	eksSvc := eks.New(sess)
-
+func (identityProvider *iamIdentityProvider) getEksClusterInfo(ctx context.Context) (*eks.Cluster, error) {
 	describeCluster := &eks.DescribeClusterInput{
 		Name: aws.String(identityProvider.localAwsConfig.AwsClusterName),
 	}
 
-	describeClusterResult, err := eksSvc.DescribeClusterWithContext(ctx, describeCluster)
+	describeClusterResult, err := identityProvider.eksSvc.DescribeClusterWithContext(ctx, describeCluster)
 	if err != nil {
 		klog.Error(err)
 		return nil, err
@@ -434,10 +436,9 @@ func containsUser(currentUsers []mapUser, userArn string) bool {
 	return false
 }
 
-// storeRemoteCertificate stores the issued certificate in a Secret in the TenantNamespace.
-func (identityProvider *iamIdentityProvider) storeRemoteCertificate(ctx context.Context,
-	accessKeyID, secretAccessKey, userArn string,
-	options *SigningRequestOptions) (*corev1.Secret, error) {
+// storeRemoteIdentity stores the issued identity in a Secret in the TenantNamespace, replacing the previous one.
+func (identityProvider *iamIdentityProvider) storeRemoteIdentity(ctx context.Context,
+	options *SigningRequestOptions, identity map[string][]byte) error {
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      remoteCertificateSecretName(options),
@@ -451,19 +452,17 @@ func (identityProvider *iamIdentityProvider) storeRemoteCertificate(ctx context.
 		}
 		secret.Labels[consts.RemoteClusterID] = string(options.Cluster)
 
-		if secret.Data == nil {
-			secret.Data = map[string][]byte{}
-		}
+		secret.Data = maps.Clone(identity)
 		secret.Data[csrSecretKey] = options.SigningRequest
-		secret.Data[AwsAccessKeyIDSecretKey] = []byte(accessKeyID)
-		secret.Data[AwsSecretAccessKeySecretKey] = []byte(secretAccessKey)
-		secret.Data[AwsIAMUserArnSecretKey] = []byte(userArn)
-
 		return nil
 	})
-	if err != nil {
-		klog.Error(err)
-		return nil, err
+	return err
+}
+
+func forgeIamTags(tags map[string]string) []*iam.Tag {
+	iamTags := make([]*iam.Tag, 0, len(tags))
+	for k, v := range tags {
+		iamTags = append(iamTags, &iam.Tag{Key: aws.String(k), Value: aws.String(v)})
 	}
-	return secret, nil
+	return iamTags
 }

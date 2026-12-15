@@ -513,6 +513,39 @@ var _ = Describe("VirtualNode controller", func() {
 			}, timeout, interval).Should(Succeed())
 		})
 
+		It("Check the VkOptionsTemplate extra annotations of the ServiceAccount are enforced and stale ones removed", func() {
+			setServiceAccountAnnotations := func(annotations map[string]string) {
+				Eventually(func(g Gomega) {
+					g.Expect(k8sClient.Get(ctx, types.NamespacedName{
+						Name: defaultVkOptsName, Namespace: liqoNamespace,
+					}, defaultVkOptsTemplate)).To(Succeed())
+					defaultVkOptsTemplate.Spec.ServiceAccountExtraAnnotations = annotations
+					g.Expect(k8sClient.Update(ctx, defaultVkOptsTemplate)).To(Succeed())
+				}, timeout, interval).Should(Succeed())
+			}
+			getServiceAccountAnnotations := func(g Gomega) map[string]string {
+				sa := &corev1.ServiceAccount{}
+				g.Expect(k8sClient.Get(ctx, types.NamespacedName{
+					Name: vkforge.VirtualKubeletServiceAccountName(nameVirtualNode1), Namespace: tenantNamespace1.Name,
+				}, sa)).To(Succeed())
+				return sa.Annotations
+			}
+
+			setServiceAccountAnnotations(map[string]string{"test-sa-annot": "value"})
+			DeferCleanup(setServiceAccountAnnotations, map[string]string(nil))
+
+			virtualNode1 = ForgeFakeVirtualNode(nameVirtualNode1, tenantNamespace1.Name, remoteClusterID1)
+			Expect(k8sClient.Create(ctx, virtualNode1)).Should(Succeed())
+			Eventually(func(g Gomega) {
+				g.Expect(getServiceAccountAnnotations(g)).To(HaveKeyWithValue("test-sa-annot", "value"))
+			}, timeout, interval).Should(Succeed())
+
+			setServiceAccountAnnotations(nil)
+			Eventually(func(g Gomega) {
+				g.Expect(getServiceAccountAnnotations(g)).ToNot(HaveKey("test-sa-annot"))
+			}, timeout, interval).Should(Succeed())
+		})
+
 		It("Check operators' rollout actions on the deployment are not reverted", func() {
 			virtualNode1 = ForgeFakeVirtualNode(nameVirtualNode1, tenantNamespace1.Name, remoteClusterID1)
 			Expect(k8sClient.Create(ctx, virtualNode1)).Should(Succeed())

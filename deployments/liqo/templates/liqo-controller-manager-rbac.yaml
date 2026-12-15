@@ -11,6 +11,10 @@ metadata:
   name: {{ include "liqo.prefixedName" $ctrlManagerConfig }}
   labels:
     {{- include "liqo.labels" $ctrlManagerConfig | nindent 4 }}
+  {{- if .Values.controllerManager.serviceAccount.annotations }}
+  annotations:
+    {{- toYaml .Values.controllerManager.serviceAccount.annotations | nindent 4 }}
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

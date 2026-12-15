@@ -28,6 +28,7 @@ const (
 // AwsIdentityResponse contains the information about the created IAM user and the EKS cluster.
 type AwsIdentityResponse struct {
 	IamUserArn                         string
+	IamRoleArn                         string
 	AccessKeyID                        string
 	SecretAccessKey                    string
 	EksClusterName                     string

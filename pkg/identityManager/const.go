@@ -58,4 +58,9 @@ const (
 	AwsEKSClusterIDSecretKey = "awsEksClusterID" //nolint:gosec // not a credential
 	// AwsIAMUserArnSecretKey is the key used for the AWS IAM user ARN inside the secret.
 	AwsIAMUserArnSecretKey = "awsIamUserArn" //nolint:gosec // not a credential
+	// AwsIAMRoleArnSecretKey is the key used for the ARN of the AWS IAM role to assume inside the secret.
+	AwsIAMRoleArnSecretKey = "awsIamRoleArn" //nolint:gosec // not a credential
+
+	// awsTrustedPrincipalSecretKey is the key used for the principal allowed to assume the role inside the secret.
+	awsTrustedPrincipalSecretKey = "awsTrustedPrincipal" //nolint:gosec // not a credential
 )

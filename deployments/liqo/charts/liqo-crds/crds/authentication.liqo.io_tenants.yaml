@@ -106,21 +106,28 @@ spec:
                       key for the Liqo user and the current EKS cluster.
                     properties:
                       awsAccessKeyID:
+                        description: AwsAccessKeyID is the ID of the access key of
+                          the IAM user. Empty when AwsRoleArn is set.
                         type: string
                       awsClusterName:
                         type: string
                       awsRegion:
                         type: string
+                      awsRoleArn:
+                        description: AwsRoleArn is the ARN of the IAM role to assume
+                          to access the cluster, in place of using an access key.
+                        type: string
                       awsSecretAccessKey:
+                        description: AwsSecretAccessKey is the secret of the access
+                          key of the IAM user. Empty when AwsRoleArn is set.
                         type: string
                       awsUserArn:
+                        description: AwsUserArn is the ARN of the IAM user the access
+                          key belongs to. Empty when AwsRoleArn is set.
                         type: string
                     required:
-                    - awsAccessKeyID
                     - awsClusterName
                     - awsRegion
-                    - awsSecretAccessKey
-                    - awsUserArn
                     type: object
                   ca:
                     format: byte
