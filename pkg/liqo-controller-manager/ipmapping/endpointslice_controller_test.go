@@ -267,3 +267,37 @@ func TestIPToEndpointSliceRequests(t *testing.T) {
 		Namespace: testIPNamespace,
 	}})).To(BeEmpty())
 }
+
+func TestEndpointSliceIPReconcilerWaitsForTerminatingMapping(t *testing.T) {
+	g := NewWithT(t)
+	ctx := context.Background()
+
+	// The address came back while its previous mapping is still being deleted: it can't be re-created yet.
+	terminating := apiServerIP()
+	terminating.DeletionTimestamp = &metav1.Time{Time: metav1.Now().Time}
+	terminating.Finalizers = []string{"test.liqo.io/finalizer"}
+	r, cl := newReconciler(t, controllerManagerDeployment(nil), kubernetesEndpointSlice("172.23.0.2"), terminating)
+
+	res, err := r.Reconcile(ctx, endpointSliceRequest)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(res.RequeueAfter).To(Equal(terminatingIPRequeue))
+
+	key := types.NamespacedName{Namespace: testIPNamespace, Name: terminating.Name}
+	var ip ipamv1alpha1.IP
+	g.Expect(cl.Get(ctx, key, &ip)).To(Succeed())
+	g.Expect(ip.DeletionTimestamp.IsZero()).To(BeFalse())
+
+	// Once the deletion completes, the next reconcile re-creates the mapping.
+	ip.Finalizers = nil
+	g.Expect(cl.Update(ctx, &ip)).To(Succeed())
+	g.Expect(apierrors.IsNotFound(cl.Get(ctx, key, &ip))).To(BeTrue())
+
+	res, err = r.Reconcile(ctx, endpointSliceRequest)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(res).To(Equal(ctrl.Result{}))
+
+	var recreated ipamv1alpha1.IP
+	g.Expect(cl.Get(ctx, key, &recreated)).To(Succeed())
+	g.Expect(recreated.DeletionTimestamp.IsZero()).To(BeTrue())
+	g.Expect(recreated.Spec.IP).To(Equal(networkingv1beta1.IP("172.23.0.2")))
+}
