@@ -42,6 +42,7 @@ import (
 	networkingv1beta1 "github.com/liqotech/liqo/apis/networking/v1beta1"
 	"github.com/liqotech/liqo/pkg/consts"
 	clientutils "github.com/liqotech/liqo/pkg/utils/clients"
+	"github.com/liqotech/liqo/pkg/utils/getters"
 	utilpredicates "github.com/liqotech/liqo/pkg/utils/predicates"
 	"github.com/liqotech/liqo/pkg/utils/resource"
 )
@@ -62,15 +63,17 @@ type EndpointSliceIPReconciler struct {
 	Scheme *runtime.Scheme
 	Cache  cache.Cache
 
+	uncachedClient client.Client
+
 	labelsSetsFilter []labels.Set
 	namespacesFilter []string
-	ipNamespace      string
+	liqoNamespace    string
 }
 
 // NewEndpointSliceIPReconciler returns a new EndpointSliceIPReconciler.
 // It initializes a dedicated cache scoped to the given namespaces and label sets for EndpointSlices.
 func NewEndpointSliceIPReconciler(ctx context.Context, scheme *runtime.Scheme, mapper apimeta.RESTMapper,
-	conf *rest.Config, ipNamespace string) (*EndpointSliceIPReconciler, error) {
+	conf *rest.Config, liqoNamespace string) (*EndpointSliceIPReconciler, error) {
 	labelsSets := []labels.Set{{discoveryv1.LabelServiceName: kubernetesServiceName}}
 	namespaces := []string{kubernetesServiceNamespace}
 
@@ -94,19 +97,26 @@ func NewEndpointSliceIPReconciler(ctx context.Context, scheme *runtime.Scheme, m
 		return nil, fmt.Errorf("creating endpointslice scoped client: %w", err)
 	}
 
+	uncachedClient, err := client.New(conf, client.Options{Scheme: scheme, Mapper: mapper})
+	if err != nil {
+		return nil, fmt.Errorf("creating uncached client: %w", err)
+	}
+
 	return &EndpointSliceIPReconciler{
 		Client: epsClient,
 		Cache:  epsCache,
 		Scheme: scheme,
 
+		uncachedClient:   uncachedClient,
 		labelsSetsFilter: labelsSets,
 		namespacesFilter: namespaces,
-		ipNamespace:      ipNamespace,
+		liqoNamespace:    liqoNamespace,
 	}, nil
 }
 
 // +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=get;list;watch
 // +kubebuilder:rbac:groups=ipam.liqo.io,resources=ips,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch
 
 // Reconcile reconciles an EndpointSlice and creates the corresponding IP resource.
 func (r *EndpointSliceIPReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -118,6 +128,17 @@ func (r *EndpointSliceIPReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, fmt.Errorf("getting endpointslice %q: %w", req.NamespacedName, err)
 	}
 
+	// Use the uncached client so an uninstaller that has just set the annotation and started
+	// deleting IPs is observed immediately, without waiting for the cached client to catch up.
+	uninstalling, err := getters.IsControllerManagerUninstalling(ctx, r.uncachedClient, r.liqoNamespace)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("checking whether Liqo is being uninstalled: %w", err)
+	}
+	if uninstalling {
+		klog.Infof("Liqo is being uninstalled, skipping reconciliation of EndpointSlice %q", req.String())
+		return ctrl.Result{}, nil
+	}
+
 	klog.V(4).Infof("Reconciling EndpointSlice %q", req.String())
 
 	// Common labels for all the IPs created from this EndpointSlice.
@@ -126,7 +147,7 @@ func (r *EndpointSliceIPReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 
 	if !eps.DeletionTimestamp.IsZero() {
-		if err := r.Client.DeleteAllOf(ctx, &ipamv1alpha1.IP{}, client.InNamespace(r.ipNamespace), client.MatchingLabels(commonLabels)); err != nil {
+		if err := r.Client.DeleteAllOf(ctx, &ipamv1alpha1.IP{}, client.InNamespace(r.liqoNamespace), client.MatchingLabels(commonLabels)); err != nil {
 			return ctrl.Result{}, fmt.Errorf("deleting IPs for EndpointSlice %q: %w", req.NamespacedName, err)
 		}
 		return ctrl.Result{}, nil
@@ -146,7 +167,7 @@ func (r *EndpointSliceIPReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		for _, addr := range endpoint.Addresses {
 			name := forgeIPname(&eps, addr)
 			expectedIPs[name] = struct{}{}
-			op, err := r.ensureIP(ctx, name, r.ipNamespace, addr, ipLabels, annots)
+			op, err := r.ensureIP(ctx, name, r.liqoNamespace, addr, ipLabels, annots)
 			if err != nil {
 				return ctrl.Result{}, fmt.Errorf("ensuring IP for EndpointSlice %q: %w", req.NamespacedName, err)
 			}
@@ -165,7 +186,7 @@ func (r *EndpointSliceIPReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 
 	var ipList ipamv1alpha1.IPList
-	if err := r.Client.List(ctx, &ipList, client.InNamespace(r.ipNamespace), client.MatchingLabels(commonLabels)); err != nil {
+	if err := r.Client.List(ctx, &ipList, client.InNamespace(r.liqoNamespace), client.MatchingLabels(commonLabels)); err != nil {
 		return ctrl.Result{}, fmt.Errorf("listing IPs for EndpointSlice %q: %w", req.NamespacedName, err)
 	}
 	for i := range ipList.Items {
@@ -201,7 +222,7 @@ func (r *EndpointSliceIPReconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 	// Watch for the IPs generated from an endpointslice.
 	ipPredicates := predicate.And(
-		utilpredicates.NewTypedAnyNamespacePredicate[*ipamv1alpha1.IP]([]string{r.ipNamespace}),
+		utilpredicates.NewTypedAnyNamespacePredicate[*ipamv1alpha1.IP]([]string{r.liqoNamespace}),
 		predicate.NewTypedPredicateFuncs(func(ip *ipamv1alpha1.IP) bool {
 			_, ok := ip.GetLabels()[consts.IPEndpointSliceNameLabelKey]
 			return ok

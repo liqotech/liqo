@@ -134,7 +134,7 @@ func main() {
 	}
 
 	// Wait for resources to be effectively deleted, to allow releasing possible finalizers.
-	if err := uninstaller.WaitForResources(dynClient, uninstaller.PhaseCleanup); err != nil {
+	if err := uninstaller.WaitForResources(ctx, dynClient, uninstaller.PhaseCleanup); err != nil {
 		klog.Errorf("Unable to wait deletion of objects: %s", err)
 		os.Exit(1)
 	}

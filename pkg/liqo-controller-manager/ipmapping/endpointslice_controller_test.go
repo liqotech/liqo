@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -79,20 +80,36 @@ func apiServerIP() *ipamv1alpha1.IP {
 	}
 }
 
+func controllerManagerDeployment(annotations map[string]string) *appsv1.Deployment {
+	return &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "liqo-controller-manager",
+			Namespace: testIPNamespace,
+			Labels: map[string]string{
+				consts.K8sAppNameKey:      "controller-manager",
+				consts.K8sAppComponentKey: "controller-manager",
+			},
+			Annotations: annotations,
+		},
+	}
+}
+
 func newReconciler(t *testing.T, objs ...client.Object) (*EndpointSliceIPReconciler, client.Client) {
 	t.Helper()
 
 	scheme := runtime.NewScheme()
 	g := NewWithT(t)
+	g.Expect(appsv1.AddToScheme(scheme)).To(Succeed())
 	g.Expect(discoveryv1.AddToScheme(scheme)).To(Succeed())
 	g.Expect(ipamv1alpha1.AddToScheme(scheme)).To(Succeed())
 
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 
 	return &EndpointSliceIPReconciler{
-		Client:      cl,
-		Scheme:      scheme,
-		ipNamespace: testIPNamespace,
+		Client:         cl,
+		Scheme:         scheme,
+		uncachedClient: cl,
+		liqoNamespace:  testIPNamespace,
 	}, cl
 }
 
@@ -107,7 +124,10 @@ func getIPs(ctx context.Context, cl client.Client) ([]ipamv1alpha1.IP, error) {
 func TestEndpointSliceIPReconcilerCreatesMapping(t *testing.T) {
 	g := NewWithT(t)
 	ctx := context.Background()
-	r, cl := newReconciler(t, kubernetesEndpointSlice("172.23.0.2"))
+	r, cl := newReconciler(t,
+		controllerManagerDeployment(nil),
+		kubernetesEndpointSlice("172.23.0.2"),
+	)
 
 	res, err := r.Reconcile(ctx, endpointSliceRequest)
 	g.Expect(err).NotTo(HaveOccurred())
@@ -127,7 +147,10 @@ func TestEndpointSliceIPReconcilerCreatesMapping(t *testing.T) {
 func TestEndpointSliceIPReconcilerRecreatesMissingMapping(t *testing.T) {
 	g := NewWithT(t)
 	ctx := context.Background()
-	r, cl := newReconciler(t, kubernetesEndpointSlice("172.23.0.2"))
+	r, cl := newReconciler(t,
+		controllerManagerDeployment(nil),
+		kubernetesEndpointSlice("172.23.0.2"),
+	)
 
 	_, err := r.Reconcile(ctx, endpointSliceRequest)
 	g.Expect(err).NotTo(HaveOccurred())
@@ -147,6 +170,44 @@ func TestEndpointSliceIPReconcilerRecreatesMissingMapping(t *testing.T) {
 	g.Expect(ips[0].Name).To(Equal("kubernetes-172-23-0-2"))
 }
 
+func TestEndpointSliceIPReconcilerRecreatesMissingMappingWhenNotUninstalling(t *testing.T) {
+	g := NewWithT(t)
+	ctx := context.Background()
+	r, cl := newReconciler(t,
+		controllerManagerDeployment(nil),
+		kubernetesEndpointSlice("172.23.0.2"),
+	)
+
+	_, err := r.Reconcile(ctx, endpointSliceRequest)
+	g.Expect(err).NotTo(HaveOccurred())
+
+	ips, err := getIPs(ctx, cl)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(ips).To(HaveLen(1))
+}
+
+func TestEndpointSliceIPReconcilerSkipsWhenUninstalling(t *testing.T) {
+	g := NewWithT(t)
+	ctx := context.Background()
+	existing := apiServerIP()
+	r, cl := newReconciler(t,
+		controllerManagerDeployment(map[string]string{
+			consts.UninstallingAnnotationKey: consts.UninstallingAnnotationValue,
+		}),
+		kubernetesEndpointSlice("172.23.0.3"),
+		existing,
+	)
+
+	res, err := r.Reconcile(ctx, endpointSliceRequest)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(res).To(Equal(ctrl.Result{}))
+
+	ips, err := getIPs(ctx, cl)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(ips).To(HaveLen(1))
+	g.Expect(ips[0].Name).To(Equal(existing.Name))
+}
+
 func TestEndpointSliceIPReconcilerSkipsPruningWhenEndpointsEmpty(t *testing.T) {
 	g := NewWithT(t)
 	ctx := context.Background()
@@ -155,6 +216,7 @@ func TestEndpointSliceIPReconcilerSkipsPruningWhenEndpointsEmpty(t *testing.T) {
 	// while the previously created mapping still exists. It must NOT be pruned: deleting the last
 	// API-server mapping tears down working connectivity and is not self-healed by EPS events alone.
 	r, cl := newReconciler(t,
+		controllerManagerDeployment(nil),
 		kubernetesEndpointSlice(),
 		apiServerIP(),
 	)
@@ -175,6 +237,7 @@ func TestEndpointSliceIPReconcilerPrunesWhenAddressChanges(t *testing.T) {
 	staleIP := apiServerIP()
 	// The EndpointSlice now advertises a different address, so the pre-existing mapping is stale.
 	r, cl := newReconciler(t,
+		controllerManagerDeployment(nil),
 		kubernetesEndpointSlice("172.23.0.3"),
 		staleIP,
 	)
