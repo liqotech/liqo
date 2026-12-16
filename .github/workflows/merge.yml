@@ -4,6 +4,9 @@ on:
     types:
       - merge-command
 
+permissions:
+  contents: read
+
 jobs:
   automerge:
     name: Merge

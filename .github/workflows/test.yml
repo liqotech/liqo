@@ -4,6 +4,9 @@ on:
     types:
       - test-command
 
+permissions:
+  contents: read
+
 jobs:
   configure:
     name: Preliminary configuration

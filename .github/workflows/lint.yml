@@ -2,10 +2,17 @@ name: Linting
 on:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   golangci:
     name: Lint golang files
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Read the PR diff, needed by the only-new-issues option.
+      pull-requests: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4

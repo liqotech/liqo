@@ -9,6 +9,10 @@ on:
     types:
       - test-command
       - build-command
+
+permissions:
+  contents: read
+
 jobs:
   configure:
     name: Preliminary configuration
@@ -373,6 +377,9 @@ jobs:
 
   release:
     runs-on: ubuntu-latest
+    permissions:
+      # Push the updated Helm index to the gh-pages branch (cr index --push).
+      contents: write
     needs: [build-standard, build-go, configure, liqoctl]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     steps:

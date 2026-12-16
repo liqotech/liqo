@@ -6,6 +6,9 @@ on:
       - reopened
       - synchronize
 
+permissions:
+  contents: read
+
 jobs:
   generated-artifacts:
     name: Check Generated Artifacts

@@ -4,6 +4,9 @@ on:
     types:
       - rebase-command
 
+permissions:
+  contents: read
+
 jobs:
   rebase:
     name: Rebase
