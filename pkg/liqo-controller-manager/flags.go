@@ -100,6 +100,11 @@ func InitFlags(flagset *pflag.FlagSet, opts *Options) {
 	flagset.StringVar(&opts.AWSConfig.AwsSecretAccessKey, "aws-secret-access-key", "", "AWS IAM SecretAccessKey for the Liqo User")
 	flagset.StringVar(&opts.AWSConfig.AwsRegion, "aws-region", "", "AWS region where the local cluster is running")
 	flagset.StringVar(&opts.AWSConfig.AwsClusterName, "aws-cluster-name", "", "Name of the local EKS cluster")
+	flagset.BoolVar(&opts.AWSConfig.UseIAMRoles, "aws-use-iam-roles", false,
+		"Authenticate the consumer clusters with IAM roles and EKS access entries, rather than with IAM users and access keys")
+	flagset.Var(&opts.AWSConfig.TrustedPrincipals, "aws-trusted-principals",
+		"The ARN of the IAM principal allowed to assume the roles issued to each consumer cluster, "+
+			"in the form clusterID1=arn1,clusterID2=arn2. Used only with --aws-use-iam-roles")
 	flagset.Var(&opts.ClusterLabels, consts.ClusterLabelsParameter,
 		"The set of labels which characterizes the local cluster when exposed remotely as a virtual node")
 	flagset.Var(&opts.IngressClasses, "ingress-classes", "List of ingress classes offered by the cluster. Example: \"nginx;default,traefik\"")

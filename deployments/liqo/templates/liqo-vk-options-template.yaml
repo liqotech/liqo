@@ -12,7 +12,7 @@
 {{- end }}
 {{- end }}
 {{- /* Configure the appropriate certificate generation approach on EKS clusters, if not overridden by the user */ -}}
-{{- if .Values.authentication.awsConfig.accessKeyId }}
+{{- if or .Values.authentication.awsConfig.accessKeyId .Values.authentication.awsConfig.useIAMRoles }}
 {{- if not (or (has "--certificate-type=kubelet" $vkargs ) (has "--certificate-type=aws" $vkargs ) (has "--certificate-type=self-signed" $vkargs )) }}
 {{- $vkargs = append $vkargs "--certificate-type=aws" }}
 {{- end }}
@@ -95,6 +95,10 @@ spec:
   {{- if .Values.virtualKubelet.extra.labels }}
   extraLabels:
     {{- toYaml .Values.virtualKubelet.extra.labels | nindent 4 }}
+  {{- end }}
+  {{- if .Values.virtualKubelet.serviceAccount.annotations }}
+  serviceAccountExtraAnnotations:
+    {{- toYaml .Values.virtualKubelet.serviceAccount.annotations | nindent 4 }}
   {{- end }}
   {{- if .Values.virtualKubelet.virtualNode.extra.annotations }}
   nodeExtraAnnotations:

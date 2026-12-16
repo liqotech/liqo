@@ -199,6 +199,10 @@ func run(cmd *cobra.Command, _ []string) error {
 
 	// AUTHENTICATION MODULE
 	if opts.AuthenticationEnabled {
+		if err := opts.AWSConfig.Validate(); err != nil {
+			return fmt.Errorf("invalid AWS configuration: %w", err)
+		}
+
 		var idProvider identitymanager.IdentityProvider
 		if opts.AWSConfig.IsEmpty() {
 			idProvider = identitymanager.NewCertificateIdentityProvider(cmd.Context(),

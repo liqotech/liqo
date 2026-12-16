@@ -14,12 +14,23 @@
 
 package identitymanager
 
+import (
+	"errors"
+
+	"github.com/liqotech/liqo/pkg/utils/args"
+)
+
 // LocalAwsConfig contains the AWS configuration and access key for the Liqo user and the current EKS cluster.
 type LocalAwsConfig struct {
 	AwsAccessKeyID     string
 	AwsSecretAccessKey string
 	AwsRegion          string
 	AwsClusterName     string
+
+	// UseIAMRoles makes Liqo issue IAM roles to assume, rather than IAM users with an access key.
+	UseIAMRoles bool
+	// TrustedPrincipals maps each consumer cluster ID to the ARN of the IAM principal allowed to assume its roles.
+	TrustedPrincipals args.StringMap
 
 	// these ones are filled at runtime in the init function
 	AwsClusterEndpoint string
@@ -28,5 +39,26 @@ type LocalAwsConfig struct {
 
 // IsEmpty indicates that some of the required values is not set.
 func (ac *LocalAwsConfig) IsEmpty() bool {
-	return ac == nil || ac.AwsAccessKeyID == "" || ac.AwsSecretAccessKey == "" || ac.AwsRegion == "" || ac.AwsClusterName == ""
+	if ac == nil || ac.AwsRegion == "" || ac.AwsClusterName == "" {
+		return true
+	}
+	return !ac.UseIAMRoles && !ac.hasAccessKey()
+}
+
+// Validate checks that the configuration is consistent.
+func (ac *LocalAwsConfig) Validate() error {
+	if ac == nil || !ac.UseIAMRoles {
+		return nil
+	}
+	if ac.AwsRegion == "" || ac.AwsClusterName == "" {
+		return errors.New("the AWS region and the EKS cluster name are required to use IAM roles")
+	}
+	if (ac.AwsAccessKeyID == "") != (ac.AwsSecretAccessKey == "") {
+		return errors.New("the AWS access key ID and the secret access key must be either both set or both empty")
+	}
+	return nil
+}
+
+func (ac *LocalAwsConfig) hasAccessKey() bool {
+	return ac.AwsAccessKeyID != "" && ac.AwsSecretAccessKey != ""
 }

@@ -230,6 +230,12 @@ spec:
                       More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                     type: object
                 type: object
+              serviceAccountExtraAnnotations:
+                additionalProperties:
+                  type: string
+                description: ServiceAccountExtraAnnotations are added to the ServiceAccount
+                  of the virtual kubelet.
+                type: object
               tolerations:
                 items:
                   description: |-

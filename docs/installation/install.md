@@ -207,6 +207,72 @@ liqoctl install eks --eks-cluster-region=${EKS_CLUSTER_REGION} \
 The id of the cluster will be equal to the one specified in the `--eks-cluster-name` parameter.
 Alternatively, you can manually set a different id with the `--cluster-id` *liqoctl* flag.
 
+**Using IAM roles instead of IAM users**
+
+By default, the provider cluster creates an IAM user with an access key for each identity of the consumer clusters, and maps it through the `aws-auth` ConfigMap.
+Alternatively, the provider can create IAM roles, which the consumer assumes to obtain temporary credentials, and map them through [EKS access entries](https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html).
+In this case no access key is created or exchanged.
+
+This mode is configured through the Helm values, as `liqoctl install eks` always creates an IAM user for Liqo.
+It requires both clusters to run a Liqo version supporting it, and the provider to use the `API` or `API_AND_CONFIG_MAP` EKS authentication mode.
+
+On the **provider** cluster, enable the IAM roles and specify which IAM principal of each consumer cluster can assume them:
+
+```yaml
+authentication:
+  awsConfig:
+    region: <PROVIDER_REGION>
+    clusterName: <PROVIDER_EKS_CLUSTER_NAME>
+    useIAMRoles: true
+    trustedPrincipals:
+      <CONSUMER_CLUSTER_ID>: arn:aws:iam::<CONSUMER_ACCOUNT>:role/<CONSUMER_ROLE>
+```
+
+The `liqo-controller-manager` service account needs AWS credentials, provided through [EKS Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html) or [IRSA](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html), with the following permissions:
+
+```json
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Action": [
+                "eks:DescribeCluster",
+                "eks:CreateAccessEntry"
+            ],
+            "Resource": "arn:aws:eks:<REGION>:<ACCOUNT>:cluster/<CLUSTER_NAME>"
+        },
+        {
+            "Effect": "Allow",
+            "Action": "eks:UpdateAccessEntry",
+            "Resource": "arn:aws:eks:<REGION>:<ACCOUNT>:access-entry/<CLUSTER_NAME>/role/<ACCOUNT>/liqo-*"
+        },
+        {
+            "Effect": "Allow",
+            "Action": [
+                "iam:CreateRole",
+                "iam:GetRole",
+                "iam:TagRole",
+                "iam:UpdateAssumeRolePolicy"
+            ],
+            "Resource": "arn:aws:iam::<ACCOUNT>:role/liqo-*"
+        }
+    ]
+}
+```
+
+On the **consumer** cluster, the following service accounts need credentials for the role specified in `trustedPrincipals`, which has to be allowed to perform `sts:AssumeRole` and `sts:TagSession` on `arn:aws:iam::<PROVIDER_ACCOUNT>:role/liqo-*`:
+
+* `liqo-controller-manager` and `liqo-crd-replicator`, in the Liqo namespace.
+* `vk-<VIRTUAL_NODE_NAME>`, in the tenant namespace of the provider (i.e., `liqo-tenant-<PROVIDER_CLUSTER_ID>`), for each virtual node.
+
+With IRSA, the role can be set through the `controllerManager.serviceAccount.annotations`, `crdReplicator.serviceAccount.annotations` and `virtualKubelet.serviceAccount.annotations` Helm values.
+
+```{admonition} Note
+Liqo does not delete the IAM roles and the access entries when the peering is removed.
+Likewise, when enabling the IAM roles on existing peerings, the IAM users created previously and their entries in the `aws-auth` ConfigMap have to be removed manually.
+```
+
 ````
 
 ````{tab-item} GKE

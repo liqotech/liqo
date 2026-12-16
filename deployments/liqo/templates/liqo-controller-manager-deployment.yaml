@@ -90,6 +90,13 @@ spec:
           {{- if .Values.authentication.awsConfig.clusterName }}
           - --aws-cluster-name={{ .Values.authentication.awsConfig.clusterName }}
           {{- end }}
+          {{- if .Values.authentication.awsConfig.useIAMRoles }}
+          - --aws-use-iam-roles
+          {{- if .Values.authentication.awsConfig.trustedPrincipals }}
+          {{- $d := dict "commandName" "--aws-trusted-principals" "dictionary" .Values.authentication.awsConfig.trustedPrincipals -}}
+          {{- include "liqo.concatenateMap" $d | nindent 10 }}
+          {{- end }}
+          {{- end }}
           {{- if .Values.apiServer.address }}
           - --api-server-address-override={{ .Values.apiServer.address }}
           {{- end }}

@@ -72,15 +72,30 @@ func MutateKubeconfigSecret(secret *corev1.Secret, identity *authv1beta1.Identit
 	secret.Data[consts.KubeconfigSecretField] = kubeconfig
 
 	if identity.Spec.AuthParams.AwsConfig != nil {
-		if secret.StringData == nil {
-			secret.StringData = make(map[string]string)
-		}
-		secret.StringData[identitymanager.AwsAccessKeyIDSecretKey] = identity.Spec.AuthParams.AwsConfig.AwsAccessKeyID
-		secret.StringData[identitymanager.AwsSecretAccessKeySecretKey] = identity.Spec.AuthParams.AwsConfig.AwsSecretAccessKey
-		secret.StringData[identitymanager.AwsRegionSecretKey] = identity.Spec.AuthParams.AwsConfig.AwsRegion
-		secret.StringData[identitymanager.AwsEKSClusterIDSecretKey] = identity.Spec.AuthParams.AwsConfig.AwsClusterName
-		secret.StringData[identitymanager.AwsIAMUserArnSecretKey] = identity.Spec.AuthParams.AwsConfig.AwsUserArn
+		mutateAwsIdentity(secret, identity.Spec.AuthParams.AwsConfig)
 	}
 
 	return nil
+}
+
+// mutateAwsIdentity stores either the role or the access key in the secret, removing what is left of the other one.
+func mutateAwsIdentity(secret *corev1.Secret, awsConfig *authv1beta1.AwsConfig) {
+	if secret.StringData == nil {
+		secret.StringData = make(map[string]string)
+	}
+	secret.StringData[identitymanager.AwsRegionSecretKey] = awsConfig.AwsRegion
+	secret.StringData[identitymanager.AwsEKSClusterIDSecretKey] = awsConfig.AwsClusterName
+
+	if awsConfig.AwsRoleArn != "" {
+		delete(secret.Data, identitymanager.AwsAccessKeyIDSecretKey)
+		delete(secret.Data, identitymanager.AwsSecretAccessKeySecretKey)
+		delete(secret.Data, identitymanager.AwsIAMUserArnSecretKey)
+		secret.StringData[identitymanager.AwsIAMRoleArnSecretKey] = awsConfig.AwsRoleArn
+		return
+	}
+
+	delete(secret.Data, identitymanager.AwsIAMRoleArnSecretKey)
+	secret.StringData[identitymanager.AwsAccessKeyIDSecretKey] = awsConfig.AwsAccessKeyID
+	secret.StringData[identitymanager.AwsSecretAccessKeySecretKey] = awsConfig.AwsSecretAccessKey
+	secret.StringData[identitymanager.AwsIAMUserArnSecretKey] = awsConfig.AwsUserArn
 }

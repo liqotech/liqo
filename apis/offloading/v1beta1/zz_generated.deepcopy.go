@@ -1001,6 +1001,13 @@ func (in *VkOptionsTemplateSpec) DeepCopyInto(out *VkOptionsTemplateSpec) {
 			(*out)[key] = val
 		}
 	}
+	if in.ServiceAccountExtraAnnotations != nil {
+		in, out := &in.ServiceAccountExtraAnnotations, &out.ServiceAccountExtraAnnotations
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
 	if in.Replicas != nil {
 		in, out := &in.Replicas, &out.Replicas
 		*out = new(int32)
