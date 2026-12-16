@@ -86,11 +86,11 @@ func (r *NodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res c
 		return ctrl.Result{}, nil
 	}
 
-	cmDep, err := getters.GetControllerManagerDeployment(ctx, r.Client, r.liqoNamespace)
+	uninstalling, err := getters.IsControllerManagerUninstalling(ctx, r.Client, r.liqoNamespace)
 	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("getting the ControllerManager deployment: %w", err)
+		return ctrl.Result{}, fmt.Errorf("checking whether Liqo is being uninstalled: %w", err)
 	}
-	if cmDep.Annotations != nil && cmDep.Annotations[consts.UninstallingAnnotationKey] == consts.UninstallingAnnotationValue {
+	if uninstalling {
 		klog.Infof("Liqo is being uninstalled, skipping the Node %q reconciliation", node.Name)
 		return ctrl.Result{}, nil
 	}

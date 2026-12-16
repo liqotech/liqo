@@ -29,7 +29,7 @@ import (
 )
 
 // WaitForResources waits until existing peerings are disabled and associated resources are removed.
-func WaitForResources(client dynamic.Interface, phase phase) error {
+func WaitForResources(ctx context.Context, client dynamic.Interface, phase phase) error {
 	klog.Info("Waiting for Liqo Resources to be correctly deleted")
 	var wg sync.WaitGroup
 	deletionResult := make(chan *resultType, len(toCheck))
@@ -37,12 +37,12 @@ func WaitForResources(client dynamic.Interface, phase phase) error {
 	for i := range toCheck {
 		if toCheck[i].phase == phase {
 			wg.Add(1)
-			go WaitForEffectiveDeletion(client, &toCheck[i], deletionResult, &wg, CheckDeletion)
+			go WaitForEffectiveDeletion(ctx, client, &toCheck[i], deletionResult, &wg, CheckDeletion)
 		}
 	}
 	if phase == PhaseUnpeering {
 		wg.Add(1)
-		go WaitForEffectiveDeletion(client, &toCheckDeleted{}, conditionResult, &wg, CheckUnjoin)
+		go WaitForEffectiveDeletion(ctx, client, &toCheckDeleted{}, conditionResult, &wg, CheckUnjoin)
 	}
 	wg.Wait()
 
@@ -69,8 +69,8 @@ func WaitForResources(client dynamic.Interface, phase phase) error {
 }
 
 // WaitForEffectiveDeletion waits until toCheck resources are deleted.
-func WaitForEffectiveDeletion(client dynamic.Interface, toCheck *toCheckDeleted, result chan *resultType, wg *sync.WaitGroup,
-	funcCheck func(client dynamic.Interface, res *resultType, quit chan struct{}, toCheck *toCheckDeleted)) {
+func WaitForEffectiveDeletion(ctx context.Context, client dynamic.Interface, toCheck *toCheckDeleted, result chan *resultType, wg *sync.WaitGroup,
+	funcCheck func(context.Context, dynamic.Interface, *resultType, chan struct{}, *toCheckDeleted)) {
 	defer wg.Done()
 	ticker := time.NewTicker(TickerInterval)
 	timeout := time.NewTicker(TickerTimeout)
@@ -81,10 +81,15 @@ func WaitForEffectiveDeletion(client dynamic.Interface, toCheck *toCheckDeleted,
 	}
 	for {
 		select {
+		case <-ctx.Done():
+			ticker.Stop()
+			timeout.Stop()
+			result <- res
+			return
 		case <-timeout.C:
-			close(quit)
+			closeQuit(quit)
 		case <-ticker.C:
-			funcCheck(client, res, quit, toCheck)
+			funcCheck(ctx, client, res, quit, toCheck)
 		case <-quit:
 			ticker.Stop()
 			timeout.Stop()
@@ -95,38 +100,45 @@ func WaitForEffectiveDeletion(client dynamic.Interface, toCheck *toCheckDeleted,
 }
 
 // CheckDeletion checks if the resources of a certain type have been deleted.
-func CheckDeletion(client dynamic.Interface, res *resultType, quit chan struct{}, toCheck *toCheckDeleted) {
-	value, wError := CheckObjectsDeletion(client, toCheck)
+func CheckDeletion(ctx context.Context, client dynamic.Interface, res *resultType, quit chan struct{}, toCheck *toCheckDeleted) {
+	value, wError := CheckObjectsDeletion(ctx, client, toCheck)
+	if !value && wError == nil && toCheck.cleanup != nil {
+		if err := toCheck.cleanup(ctx, client); err != nil {
+			klog.Infof("Error while retrying deletion of resource %s: %s", toCheck.gvr.GroupResource(), err.Error())
+		}
+		value, wError = CheckObjectsDeletion(ctx, client, toCheck)
+	}
 	if value {
 		res.Success = true
-		close(quit)
+		closeQuit(quit)
 	}
 	if wError != nil {
 		klog.Infof("Error while waiting for deletion of resource %s: %s", toCheck.gvr.GroupResource(), wError.Error())
-		close(quit)
+		closeQuit(quit)
 	}
 	printLabels, _ := generateLabelString(toCheck.labelSelector)
 	klog.Infof("Waiting for %s instances with %s labels to be correctly deleted", toCheck.gvr.GroupResource(), printLabels)
 }
 
 // CheckUnjoin checks if all peering are disabled.
-func CheckUnjoin(client dynamic.Interface, res *resultType, quit chan struct{}, _ *toCheckDeleted) {
-	foreignClusterList, err := getForeignList(client)
+func CheckUnjoin(ctx context.Context, client dynamic.Interface, res *resultType, quit chan struct{}, _ *toCheckDeleted) {
+	foreignClusterList, err := getForeignList(ctx, client)
 	if err != nil {
-		close(quit)
+		closeQuit(quit)
+		return
 	}
 
 	flag := checkPeeringsStatus(foreignClusterList)
 	if flag {
 		klog.Infof("All peering are disabled")
 		res.Success = true
-		close(quit)
+		closeQuit(quit)
 	}
 }
 
 // CheckObjectsDeletion verifies that objects of a certain type have been deleted or are not present on the server.
 // It returns true when this last condition is verified.
-func CheckObjectsDeletion(client dynamic.Interface, objectsToCheck *toCheckDeleted) (bool, error) {
+func CheckObjectsDeletion(ctx context.Context, client dynamic.Interface, objectsToCheck *toCheckDeleted) (bool, error) {
 	if objectsToCheck == nil {
 		return true, nil
 	}
@@ -144,7 +156,7 @@ func CheckObjectsDeletion(client dynamic.Interface, objectsToCheck *toCheckDelet
 		LabelSelector: labelString,
 	}
 
-	objectList, err = client.Resource(objectsToCheck.gvr).Namespace("").List(context.TODO(), options)
+	objectList, err = client.Resource(objectsToCheck.gvr).Namespace("").List(ctx, options)
 
 	if apierrors.IsNotFound(err) {
 		return true, nil
@@ -160,4 +172,12 @@ func CheckObjectsDeletion(client dynamic.Interface, objectsToCheck *toCheckDelet
 	}
 
 	return false, nil
+}
+
+func closeQuit(quit chan struct{}) {
+	select {
+	case <-quit:
+	default:
+		close(quit)
+	}
 }

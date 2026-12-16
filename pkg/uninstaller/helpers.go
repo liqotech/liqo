@@ -57,9 +57,9 @@ func AnnotateControllerManagerDeployment(ctx context.Context, client dynamic.Int
 }
 
 // getForeignList retrieve the list of available ForeignCluster and return it as a ForeignClusterList object.
-func getForeignList(client dynamic.Interface) (*liqov1beta1.ForeignClusterList, error) {
+func getForeignList(ctx context.Context, client dynamic.Interface) (*liqov1beta1.ForeignClusterList, error) {
 	r1 := client.Resource(liqov1beta1.ForeignClusterGroupVersionResource)
-	t, err := r1.Namespace("").List(context.TODO(), metav1.ListOptions{TypeMeta: metav1.TypeMeta{}})
+	t, err := r1.Namespace("").List(ctx, metav1.ListOptions{TypeMeta: metav1.TypeMeta{}})
 	if err != nil {
 		return nil, err
 	}

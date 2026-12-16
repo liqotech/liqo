@@ -590,6 +590,19 @@ func GetControllerManagerDeployment(ctx context.Context, cl client.Client, liqoN
 	}
 }
 
+// IsControllerManagerUninstalling returns whether the controller manager deployment is marked as uninstalling.
+func IsControllerManagerUninstalling(ctx context.Context, cl client.Client, liqoNamespace string) (bool, error) {
+	deployment, err := GetControllerManagerDeployment(ctx, cl, liqoNamespace)
+	if err != nil {
+		return false, fmt.Errorf("getting the liqo controller manager deployment: %w", err)
+	}
+	if deployment == nil {
+		return false, nil
+	}
+
+	return deployment.Annotations[consts.UninstallingAnnotationKey] == consts.UninstallingAnnotationValue, nil
+}
+
 // GetControllerManagerDeploymentWithDynamicClient retrieves the controller manager deployment usingg the dynamic client.
 func GetControllerManagerDeploymentWithDynamicClient(ctx context.Context,
 	dynClient dynamic.Interface, liqoNamespace string) (*appsv1.Deployment, error) {

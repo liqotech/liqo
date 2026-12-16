@@ -15,11 +15,13 @@
 package uninstaller
 
 import (
+	"context"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 
 	liqov1beta1 "github.com/liqotech/liqo/apis/core/v1beta1"
 	ipamv1alpha1 "github.com/liqotech/liqo/apis/ipam/v1alpha1"
@@ -41,6 +43,7 @@ type toCheckDeleted struct {
 	gvr           schema.GroupVersionResource
 	labelSelector metav1.LabelSelector
 	phase         phase
+	cleanup       func(context.Context, dynamic.Interface) error
 }
 
 type resultType struct {
@@ -92,6 +95,7 @@ var (
 			gvr:           ipamv1alpha1.IPGroupVersionResource,
 			labelSelector: metav1.LabelSelector{},
 			phase:         PhaseCleanup,
+			cleanup:       DeleteIPs,
 		},
 	}
 )
