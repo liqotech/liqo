@@ -15,11 +15,28 @@ on:
   # Runs at 19:30, everyday
   schedule:
     - cron: '30 19 * * *'
+  # Analyze every change, so that security issues are found before merging.
+  pull_request:
+    branches:
+      - master
+  push:
+    branches:
+      - master
+
+# Cancel outdated runs when new commits are pushed to the same PR (runs on master are never cancelled).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   configure:
     name: "Start Message"
     runs-on: ubuntu-latest
+    # Slack notifications only for the daily run: PRs from forks cannot access secrets.
+    if: github.event_name == 'schedule'
     steps:
       - name: Slack Notification
         uses: rtCamp/action-slack-notify@v2
@@ -32,7 +49,6 @@ jobs:
 
   analyze:
     name: Analyze
-    needs: configure
     # Runner size impacts CodeQL analysis time. To learn more, please see:
     #   - https://gh.io/recommended-hardware-resources-for-running-codeql
     #   - https://gh.io/supported-runners-and-hardware-resources
@@ -98,11 +114,12 @@ jobs:
     - name: Perform CodeQL Analysis
       uses: github/codeql-action/analyze@v3
       with:
-        category: "/language:go"
+        # One category per component: results uploaded with the same category for the same commit replace each other.
+        category: "/language:go/${{ matrix.component }}"
   
   result:
     name: "Results Message"
-    if: always()
+    if: always() && github.event_name == 'schedule'
     needs: [ configure, analyze]
     runs-on: ubuntu-latest
     steps:
