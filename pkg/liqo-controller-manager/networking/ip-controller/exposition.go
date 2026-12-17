@@ -86,10 +86,10 @@ func (r *IPReconciler) handleAssociatedService(ctx context.Context, ip *ipamv1al
 		}
 	} else {
 		// Service spec is not defined, delete the associated service and endpointslices if previously created
-		if err := ensureResourceAbsence(ctx, r.Client, &svc, "service"); err != nil {
+		if err := ensureResourceAbsence(ctx, r.Client, &svc, ip, "service"); err != nil {
 			return err
 		}
-		if err := ensureResourceAbsence(ctx, r.Client, &eps, "endpointslice"); err != nil {
+		if err := ensureResourceAbsence(ctx, r.Client, &eps, ip, "endpointslice"); err != nil {
 			return err
 		}
 	}
@@ -103,7 +103,7 @@ func (r *IPReconciler) ensureAssociatedServiceAbsence(ctx context.Context, ip *i
 		Name:      ip.Name,
 		Namespace: ip.Namespace,
 	}}
-	if err := ensureResourceAbsence(ctx, r.Client, &svc, "service"); err != nil {
+	if err := ensureResourceAbsence(ctx, r.Client, &svc, ip, "service"); err != nil {
 		return err
 	}
 
@@ -111,7 +111,7 @@ func (r *IPReconciler) ensureAssociatedServiceAbsence(ctx context.Context, ip *i
 		Name:      ip.Name,
 		Namespace: ip.Namespace,
 	}}
-	if err := ensureResourceAbsence(ctx, r.Client, &eps, "endpointslice"); err != nil {
+	if err := ensureResourceAbsence(ctx, r.Client, &eps, ip, "endpointslice"); err != nil {
 		return err
 	}
 
@@ -130,9 +130,9 @@ func enforceResource(ctx context.Context, cl client.Client, obj client.Object, m
 	return nil
 }
 
-// ensureResourceAbsence ensures that the given resource does not exist.
-// If the resource does not exist, it does nothing.
-func ensureResourceAbsence(ctx context.Context, cl client.Client, obj client.Object, resourceKind string) error {
+// ensureResourceAbsence ensures that the given resource, if controlled by the owner, does not exist.
+// If the resource does not exist, or it is not controlled by the owner, it does nothing.
+func ensureResourceAbsence(ctx context.Context, cl client.Client, obj, owner client.Object, resourceKind string) error {
 	err := cl.Get(ctx, types.NamespacedName{Name: obj.GetName(), Namespace: obj.GetNamespace()}, obj)
 	switch {
 	case err != nil && !apierrors.IsNotFound(err):
@@ -141,6 +141,9 @@ func ensureResourceAbsence(ctx context.Context, cl client.Client, obj client.Obj
 	case apierrors.IsNotFound(err):
 		// The resource does not exist, do nothing.
 		klog.V(6).Infof("%s %q does not exist. Nothing to do", resourceKind, obj.GetName())
+	case !metav1.IsControlledBy(obj, owner):
+		// The resource is not managed by the owner (e.g., a user-created resource with the same name), leave it untouched.
+		klog.V(6).Infof("%s %q is not controlled by %q. Nothing to do", resourceKind, obj.GetName(), owner.GetName())
 	default:
 		if err := client.IgnoreNotFound(cl.Delete(ctx, obj)); err != nil {
 			klog.Errorf("error while deleting %s %q: %v", resourceKind, obj.GetName(), err)
