@@ -5,6 +5,9 @@ on:
       - hold-command
       - unhold-command
 
+permissions:
+  contents: read
+
 jobs:
   hold:
     name: Add hold label

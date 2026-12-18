@@ -6,6 +6,9 @@ on:
       - reopened
       - synchronize
 
+permissions:
+  contents: read
+
 jobs:
   generated-helm-documentation:
     name: Check Generated Helm Documentation

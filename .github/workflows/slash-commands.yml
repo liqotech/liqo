@@ -4,6 +4,9 @@ on:
     types:
       - created
 
+permissions:
+  contents: read
+
 jobs:
   dispatch:
     name: Dispatch
