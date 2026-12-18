@@ -69,6 +69,82 @@ var _ = Describe("Pod forging", func() {
 			Expect(output.Status.ContainerStatuses[0].Ready).To(BeTrue())
 			Expect(output.Status.ContainerStatuses[0].RestartCount).To(BeNumerically("==", 4))
 		})
+
+		When("remote container statuses include allocatedResourcesStatus not requested locally", func() {
+			BeforeEach(func() {
+				local.Spec = corev1.PodSpec{
+					Containers: []corev1.Container{
+						{
+							Name: "main",
+							Resources: corev1.ResourceRequirements{
+								Requests: corev1.ResourceList{corev1.ResourceCPU: *resource.NewMilliQuantity(100, resource.DecimalSI)},
+								Claims: []corev1.ResourceClaim{
+									{Name: "gpu-claim", Request: "gpu"},
+									{Name: "shared-claim"},
+								},
+							},
+						},
+						{Name: "no-reqs"},
+					},
+					InitContainers: []corev1.Container{
+						{Name: "init"},
+					},
+					EphemeralContainers: []corev1.EphemeralContainer{
+						{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debug"}},
+					},
+				}
+				remote.Status.ContainerStatuses = []corev1.ContainerStatus{
+					{
+						Name:         "main",
+						Ready:        true,
+						RestartCount: 1,
+						AllocatedResourcesStatus: []corev1.ResourceStatus{
+							{Name: corev1.ResourceCPU},
+							{Name: "nvidia.com/gpu"},
+							{Name: "claim:gpu-claim/gpu"},
+							{Name: "claim:gpu-claim/other"},
+							{Name: "claim:shared-claim/any"},
+							{Name: "claim:remote-claim/req"},
+						},
+					},
+					{
+						Name:                     "no-reqs",
+						AllocatedResourcesStatus: []corev1.ResourceStatus{{Name: "nvidia.com/gpu"}},
+					},
+					{
+						Name:                     "remote-injected-sidecar",
+						AllocatedResourcesStatus: []corev1.ResourceStatus{{Name: "nvidia.com/gpu"}},
+					},
+				}
+				remote.Status.InitContainerStatuses = []corev1.ContainerStatus{
+					{
+						Name:                     "init",
+						AllocatedResourcesStatus: []corev1.ResourceStatus{{Name: "nvidia.com/gpu"}},
+					},
+				}
+				remote.Status.EphemeralContainerStatuses = []corev1.ContainerStatus{
+					{
+						Name:                     "debug",
+						AllocatedResourcesStatus: []corev1.ResourceStatus{{Name: "nvidia.com/gpu"}},
+					},
+				}
+			})
+
+			It("should retain only allocatedResourcesStatus entries matching local requests and claims", func() {
+				Expect(output.Status.ContainerStatuses).To(HaveLen(3))
+				Expect(output.Status.ContainerStatuses[0].AllocatedResourcesStatus).To(Equal([]corev1.ResourceStatus{
+					{Name: corev1.ResourceCPU},
+					{Name: "claim:gpu-claim/gpu"},
+					{Name: "claim:shared-claim/any"},
+				}))
+				Expect(output.Status.ContainerStatuses[1].AllocatedResourcesStatus).To(BeEmpty())
+				Expect(output.Status.ContainerStatuses[2].AllocatedResourcesStatus).To(BeEmpty())
+				Expect(output.Status.InitContainerStatuses).To(HaveLen(1))
+				Expect(output.Status.InitContainerStatuses[0].AllocatedResourcesStatus).To(BeEmpty())
+				Expect(output.Status.EphemeralContainerStatuses).To(HaveLen(1))
+				Expect(output.Status.EphemeralContainerStatuses[0].AllocatedResourcesStatus).To(BeEmpty())
+			})
+		})
 	})
 
 	Describe("the LocalPodOffloadedLabel function", func() {
