@@ -4,6 +4,7 @@
   <a href="https://goreportcard.com/report/github.com/liqotech/liqo"><img src=https://goreportcard.com/badge/github.com/liqotech/liqo></a>
   <a href="https://docs.liqo.io/en/stable" alt="Liqo's Documentation"><img src="https://readthedocs.org/projects/liqo/badge/"></a>
   <a href="https://github.com/liqotech/liqo/blob/master/SECURITY.md#software-supply-chain"><img src="https://img.shields.io/badge/SBOM-SPDX-blue" alt="SBOM: SPDX"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/liqotech/liqo"><img src="https://api.scorecard.dev/projects/github.com/liqotech/liqo/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://liqo-io.slack.com/join/shared_invite/zt-h20212gg-g24YvN6MKiD9bacFeqZttQ"><img src=https://img.shields.io/badge/slack-liqo.io-blueviolet?logo=slack></a>
   <a href="https://twitter.com/liqo_io"><img src=https://img.shields.io/twitter/follow/liqo_io?style=flat&color=ff69b4&logo=twitter></a>
 
