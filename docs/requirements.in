@@ -1,0 +1,12 @@
+# Direct dependencies of the documentation. After editing this file, regenerate requirements.txt
+# (run in this folder, with Python 3.12 as in .readthedocs.yaml):
+#   pip-compile --generate-hashes --strip-extras --output-file=requirements.txt requirements.in
+Sphinx==9.1.0
+myst-parser==5.0.0
+sphinx-copybutton==0.5.2
+sphinx-design==0.7.0
+sphinx_external_toc==1.1.0
+semver==3.0.4
+urllib3==2.8.0
+sphinx-autobuild==2025.8.25
+sphinxawesome-theme==6.0.2

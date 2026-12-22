@@ -37,7 +37,7 @@ jobs:
 
 
     # Since we are using a repository-dispatch event, we have to explicitly set a run check. We initialize it to a "pending" state.
-    - uses: octokit/request-action@v2.x
+    - uses: octokit/request-action@dad4362715b7fb2ddedf9772c8670824af564f0d # v2.4.0
       name: "Initialize run check to 'pending'"
       with:
         route: POST /repos/${{ github.repository }}/statuses/${{ steps.configure.outputs.commit-ref }}
@@ -56,7 +56,7 @@ jobs:
     steps:
 
     - name: Check out code into the Go module directory
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         ref: "${{ needs.configure.outputs.commit-ref }}"
         repository: "${{ needs.configure.outputs.repo-name }}"
@@ -66,7 +66,7 @@ jobs:
       run: make unit
 
       # Since we are using a repository-dispatch event, we have to explicitly set a run check. We update it to the actual status.
-    - uses: octokit/request-action@v2.x
+    - uses: octokit/request-action@dad4362715b7fb2ddedf9772c8670824af564f0d # v2.4.0
       name: "Update run check status"
       with:
         route: POST /repos/${{ github.repository }}/statuses/${{ needs.configure.outputs.commit-ref }}

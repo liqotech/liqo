@@ -11,7 +11,7 @@ jobs:
 
     steps:
       - name: Dispatch Slash Commands
-        uses: peter-evans/slash-command-dispatch@v4.0.0
+        uses: peter-evans/slash-command-dispatch@13bc09769d122a64f75aa5037256f6f2d78be8c4 # v4.0.0
         with:
           token: ${{ secrets.CI_TOKEN }}
           reaction-token: ${{ secrets.CI_TOKEN }}

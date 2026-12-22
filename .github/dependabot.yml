@@ -13,6 +13,10 @@ updates:
       interval: "daily"
     commit-message:
       prefix: "chore"
+    groups:
+      actions-deps:
+        patterns:
+          - "*"
   
   - package-ecosystem: "pip"
     directory: "/docs"
@@ -34,6 +38,28 @@ updates:
 
   - package-ecosystem: "docker"
     directory: "/build/common"
+    schedule:
+      interval: "daily"
+    commit-message:
+      prefix: "chore"
+    groups:
+      docker-deps:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "docker"
+    directory: "/build/liqo"
+    schedule:
+      interval: "daily"
+    commit-message:
+      prefix: "chore"
+    groups:
+      docker-deps:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "docker"
+    directory: "/build/liqo-crd-upgrade"
     schedule:
       interval: "daily"
     commit-message:

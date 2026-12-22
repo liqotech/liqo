@@ -17,7 +17,7 @@ jobs:
     steps:
       - name: Execute assign labels
         id: action-assign-labels
-        uses: mauroalderete/action-assign-labels@v1
+        uses: mauroalderete/action-assign-labels@671a4ca2da0f900464c58b8b5540a1e07133e915 # v1.5.1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           conventional-commits: |
