@@ -8,20 +8,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           repository: ${{github.event.pull_request.head.repo.full_name}}
           persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
           cache: false
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7.0.1
         with:
           only-new-issues: true
           version: latest
@@ -33,14 +33,14 @@ jobs:
 
     steps:
     - name: Checkout
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         ref: "${{ github.event.pull_request.head.sha }}"
         repository: ${{github.event.pull_request.head.repo.full_name}}
         persist-credentials: false
 
     - name: Setup Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
       with:
         go-version-file: go.mod
 
@@ -51,7 +51,7 @@ jobs:
         git diff --exit-code
 
     - name: Issue a comment in case the of failure
-      uses: peter-evans/create-or-update-comment@v4
+      uses: peter-evans/create-or-update-comment@71345be0265236311c031f5c7866368bd1eff043 # v4.0.0
       with:
         token: ${{ secrets.CI_TOKEN }}
         issue-number: ${{ github.event.pull_request.number }}
@@ -68,13 +68,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         ref: "${{ github.event.pull_request.head.sha }}"
         repository: ${{github.event.pull_request.head.repo.full_name}}
         persist-credentials: false
     - name: Run Shellcheck
-      uses: ludeeus/action-shellcheck@2.0.0
+      uses: ludeeus/action-shellcheck@00cae500b08a931fb5698e11e79bfbd38e612a38 # 2.0.0
       env:
         # Allow 'source' outside of FILES
         SHELLCHECK_OPTS: -x
@@ -84,13 +84,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Check out code
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         ref: "${{ github.event.pull_request.head.sha }}"
         repository: ${{github.event.pull_request.head.repo.full_name}}
         persist-credentials: false
     - name: Lint markdown files
-      uses: avto-dev/markdown-lint@v1
+      uses: avto-dev/markdown-lint@04d43ee9191307b50935a753da3b775ab695eceb # v1.5.0
       with:
         config: '.markdownlint.yml'
         args: '**/*.md'
@@ -101,19 +101,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Check out code
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         ref: "${{ github.event.pull_request.head.sha }}"
         repository: ${{github.event.pull_request.head.repo.full_name}}
         persist-credentials: false
     - name: Setup python3
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
       with:
         python-version: '3.x'
     - name: Install python3 dependencies
       working-directory: ./docs
       run: |
-        pip3 install -r requirements.txt
+        pip3 install --require-hashes -r requirements.txt
     - name: Build documentation
       working-directory: ./docs
       run: |
@@ -128,13 +128,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Check out code
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         ref: "${{ github.event.pull_request.head.sha }}"
         repository: ${{github.event.pull_request.head.repo.full_name}}
         persist-credentials: false
     - name: Verify that the helm chart is well-formed
-      uses: WyriHaximus/github-action-helm3@v4
+      uses: WyriHaximus/github-action-helm3@e3894d973c282349e3d41d3347767f2b2545b583 # v4.0.2
       with:
         exec:
           helm lint ./deployments/liqo --with-subcharts --set tag=fakeversion
@@ -144,12 +144,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Check out code
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         ref: "${{ github.event.pull_request.head.sha }}"
         repository: ${{github.event.pull_request.head.repo.full_name}}
         persist-credentials: false
     - name: Run actionlint
-      uses: raven-actions/actionlint@v2
+      uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
       with:
         version: 1.7.7
