@@ -185,7 +185,7 @@ func NewOnAddresses(dialer httpstream.Dialer, addresses, ports []string, stopCha
 }
 
 // ForwardPorts formats and executes a port forwarding request. The connection will remain
-// open until stopChan is closed.
+// open until the forwarded connection terminates or stopChan is closed.
 func (pf *PortForwarder) ForwardPorts() error {
 	var err error
 	pf.streamConn, _, err = pf.dialer.Dial(PortForwardProtocolV1Name)
@@ -201,17 +201,29 @@ func (pf *PortForwarder) ForwardPorts() error {
 // forward dials the remote host specific in req, upgrades the request
 // and forwards connections to the remote host via streams.
 func (pf *PortForwarder) forward() error {
-	for i := range pf.ports {
-		port := pf.ports[i]
-		pf.handleConnection(port)
-	}
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		for i := 0; i < len(pf.ports) && err == nil; i++ {
+			err = pf.handleConnection(pf.ports[i])
+		}
+		done <- err
+	}()
 
 	if pf.Ready != nil {
 		close(pf.Ready)
 	}
 
-	// wait for interrupt or conn closure
+	// wait for completion, interrupt or conn closure
 	select {
+	case err := <-done:
+		select {
+		case <-pf.streamConn.CloseChan():
+			// losing the connection terminates the streams as well: do not mistake it for a completion.
+			return ErrLostConnectionToPod
+		default:
+			return err
+		}
 	case <-pf.stopChan:
 	case <-pf.streamConn.CloseChan():
 		return ErrLostConnectionToPod
@@ -221,8 +233,8 @@ func (pf *PortForwarder) forward() error {
 }
 
 // handleConnection copies data between the local connection and the stream to
-// the remote server.
-func (pf *PortForwarder) handleConnection(port ForwardedPort) {
+// the remote server. The streams are reset by the caller, when closing streamConn.
+func (pf *PortForwarder) handleConnection(port ForwardedPort) error {
 	if pf.out != nil {
 		fmt.Fprintf(pf.out, "Handling connection for %d\n", port.Local)
 	}
@@ -233,15 +245,12 @@ func (pf *PortForwarder) handleConnection(port ForwardedPort) {
 	headers.Set(v1.PortHeader, fmt.Sprintf("%d", port.Remote))
 	errorStream, err := pf.streamConn.CreateStream(headers)
 	if err != nil {
-		runtime.HandleError(fmt.Errorf("error creating error stream for port %d -> %d: %w", port.Local, port.Remote, err))
-		return
+		return fmt.Errorf("error creating error stream for port %d -> %d: %w", port.Local, port.Remote, err)
 	}
 	// we're not writing to this stream
-	runtime.Must(errorStream.Close())
+	_ = errorStream.Close()
 
-	defer pf.streamConn.RemoveStreams(errorStream)
-
-	errorChan := make(chan error)
+	errorChan := make(chan error, 1)
 	go func() {
 		message, err := io.ReadAll(errorStream)
 		switch {
@@ -257,22 +266,18 @@ func (pf *PortForwarder) handleConnection(port ForwardedPort) {
 	headers.Set(v1.StreamType, v1.StreamTypeData)
 	dataStream, err := pf.streamConn.CreateStream(headers)
 	if err != nil {
-		runtime.HandleError(fmt.Errorf("error creating forwarding stream for port %d -> %d: %w", port.Local, port.Remote, err))
-		return
+		return fmt.Errorf("error creating forwarding stream for port %d -> %d: %w", port.Local, port.Remote, err)
 	}
-	defer pf.streamConn.RemoveStreams(dataStream)
 
 	localError := make(chan struct{})
-	remoteDone := make(chan struct{})
+	remoteDone := make(chan error, 1)
 
 	// Go routine to Copy data: remote side ---> input stream.
 	go func() {
-		if _, err := io.Copy(pf.inputStream, dataStream); err != nil && !strings.Contains(err.Error(), "use of closed network connection") {
-			runtime.HandleError(fmt.Errorf("error copying from remote stream to local connection: %w", err))
-		}
+		_, err := io.Copy(pf.inputStream, dataStream)
 
 		// inform the select below that the remote copy is done
-		close(remoteDone)
+		remoteDone <- err
 	}()
 
 	// Go Routine to Copy data: input stream ---> remote side.
@@ -289,15 +294,16 @@ func (pf *PortForwarder) handleConnection(port ForwardedPort) {
 
 	// wait for either a local->remote error or for copying from remote->local to finish
 	select {
-	case <-remoteDone:
+	case err := <-remoteDone:
+		if err != nil {
+			// The client is gone: do not wait for the remote side, as it might never terminate on its own. The error is
+			// not returned, since kubectl drops the whole port-forward session when it receives one.
+			runtime.HandleError(fmt.Errorf("error copying from remote stream to local connection: %w", err))
+			return nil
+		}
 	case <-localError:
 	}
 
 	// always expect something on errorChan (it may be nil)
-	err = <-errorChan
-	if err != nil {
-		runtime.HandleError(err)
-		runtime.Must(pf.streamConn.Close())
-		runtime.Must(pf.inputStream.Close())
-	}
+	return <-errorChan
 }
