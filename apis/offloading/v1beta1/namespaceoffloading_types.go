@@ -95,6 +95,14 @@ type RemoteNamespaceCondition struct {
 	Message string `json:"message,omitempty"`
 }
 
+// RemoteNamespaceMetadata contains the labels and annotations to be applied to the remote namespace.
+type RemoteNamespaceMetadata struct {
+	// Labels contains the labels to be applied to the remote namespace.
+	Labels map[string]string `json:"labels,omitempty"`
+	// Annotations contains the annotations to be applied to the remote namespace.
+	Annotations map[string]string `json:"annotations,omitempty"`
+}
+
 // NamespaceOffloadingSpec defines the desired state of NamespaceOffloading.
 type NamespaceOffloadingSpec struct {
 	//  NamespaceMappingStrategy allows users to map local and remote namespace names according to two
@@ -123,6 +131,10 @@ type NamespaceOffloadingSpec struct {
 	// (https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#node-affinity).
 	// A cluster selector with no NodeSelectorTerms matches all clusters.
 	ClusterSelector corev1.NodeSelector `json:"clusterSelector,omitempty"`
+
+	// RemoteNamespaceMetadata contains the labels and annotations to be applied to the remote namespaces.
+	// +kubebuilder:validation:Optional
+	RemoteNamespaceMetadata *RemoteNamespaceMetadata `json:"remoteNamespaceMetadata,omitempty"`
 }
 
 // NamespaceOffloadingStatus defines the observed state of NamespaceOffloading.

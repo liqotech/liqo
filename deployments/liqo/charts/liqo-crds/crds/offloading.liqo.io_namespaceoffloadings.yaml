@@ -179,6 +179,23 @@ spec:
                 - Remote
                 - LocalAndRemote
                 type: string
+              remoteNamespaceMetadata:
+                description: RemoteNamespaceMetadata contains the labels and annotations
+                  to be applied to the remote namespaces.
+                properties:
+                  annotations:
+                    additionalProperties:
+                      type: string
+                    description: Annotations contains the annotations to be applied
+                      to the remote namespace.
+                    type: object
+                  labels:
+                    additionalProperties:
+                      type: string
+                    description: Labels contains the labels to be applied to the remote
+                      namespace.
+                    type: object
+                type: object
               remoteNamespaceName:
                 description: |-
                   RemoteNamespaceName allows users to choose a specific name for the remote namespace.

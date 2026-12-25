@@ -59,6 +59,28 @@ spec:
                   of the map represents the localNamespaceName[key]-remoteNamespaceName[value] association. When a new entry is
                   created the NamespaceMap Controller tries to create the associated remote namespace.
                 type: object
+              remoteNamespaceMetadata:
+                additionalProperties:
+                  description: RemoteNamespaceMetadata contains the labels and annotations
+                    to be applied to the remote namespace.
+                  properties:
+                    annotations:
+                      additionalProperties:
+                        type: string
+                      description: Annotations contains the annotations to be applied
+                        to the remote namespace.
+                      type: object
+                    labels:
+                      additionalProperties:
+                        type: string
+                      description: Labels contains the labels to be applied to the
+                        remote namespace.
+                      type: object
+                  type: object
+                description: |-
+                  RemoteNamespaceMetadata maps each local namespace name (key) to the metadata to be applied to the
+                  corresponding remote namespace.
+                type: object
             type: object
           status:
             description: NamespaceMapStatus defines the observed state of NamespaceMap.

@@ -365,6 +365,62 @@ var _ = Describe("Namespace controller", func() {
 
 	})
 
+	It("Create a NamespaceOffloading resource with remoteNamespaceMetadata", func() {
+		var nm offloadingv1beta1.NamespaceMap
+		metadata := &offloadingv1beta1.RemoteNamespaceMetadata{
+			Labels:      map[string]string{"example.com/tenant": "team-alpha"},
+			Annotations: map[string]string{"example.com/created-by": "user@example.com"},
+		}
+		nsoff = &offloadingv1beta1.NamespaceOffloading{
+			ObjectMeta: metav1.ObjectMeta{Name: liqoconst.DefaultNamespaceOffloadingName, Namespace: namespaceName},
+			Spec: offloadingv1beta1.NamespaceOffloadingSpec{
+				NamespaceMappingStrategy: offloadingv1beta1.EnforceSameNameMappingStrategyType,
+				PodOffloadingStrategy:    offloadingv1beta1.LocalAndRemotePodOffloadingStrategyType,
+				ClusterSelector:          corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{}},
+				RemoteNamespaceMetadata:  metadata,
+			},
+		}
+
+		By(fmt.Sprintf("Create NamespaceOffloading resource in Namespace %q", namespaceName))
+		Expect(cl.Create(ctx, nsoff)).To(Succeed())
+
+		By("Check that the metadata is propagated to all NamespaceMaps")
+		for _, obj := range []*offloadingv1beta1.NamespaceMap{nm1, nm2, nm3} {
+			Eventually(func() map[string]offloadingv1beta1.RemoteNamespaceMetadata {
+				Expect(cl.Get(ctx, client.ObjectKeyFromObject(obj), &nm)).To(Succeed())
+				return nm.Spec.RemoteNamespaceMetadata
+			}).Should(HaveKeyWithValue(namespaceName, *metadata))
+		}
+
+		By("Update the metadata and check that it is propagated")
+		Eventually(func() error {
+			Expect(cl.Get(ctx, client.ObjectKeyFromObject(nsoff), nsoff)).To(Succeed())
+			nsoff.Spec.RemoteNamespaceMetadata = &offloadingv1beta1.RemoteNamespaceMetadata{
+				Labels: map[string]string{"example.com/tenant": "team-beta"},
+			}
+			return cl.Update(ctx, nsoff)
+		}).Should(Succeed())
+
+		updated := offloadingv1beta1.RemoteNamespaceMetadata{Labels: map[string]string{"example.com/tenant": "team-beta"}}
+		for _, obj := range []*offloadingv1beta1.NamespaceMap{nm1, nm2, nm3} {
+			Eventually(func() map[string]offloadingv1beta1.RemoteNamespaceMetadata {
+				Expect(cl.Get(ctx, client.ObjectKeyFromObject(obj), &nm)).To(Succeed())
+				return nm.Spec.RemoteNamespaceMetadata
+			}).Should(HaveKeyWithValue(namespaceName, updated))
+		}
+
+		By("Delete NamespaceOffloading resource")
+		Expect(cl.Delete(ctx, nsoff)).To(Succeed())
+
+		By("Check that the metadata is removed from all NamespaceMaps")
+		for _, obj := range []*offloadingv1beta1.NamespaceMap{nm1, nm2, nm3} {
+			Eventually(func() map[string]offloadingv1beta1.RemoteNamespaceMetadata {
+				Expect(cl.Get(ctx, client.ObjectKeyFromObject(obj), &nm)).To(Succeed())
+				return nm.Spec.RemoteNamespaceMetadata
+			}).ShouldNot(HaveKey(namespaceName))
+		}
+	})
+
 	It("Create a NamespaceOffloading resource with a wrong clusterSelector", func() {
 		var nm offloadingv1beta1.NamespaceMap
 		nsoff = &offloadingv1beta1.NamespaceOffloading{
