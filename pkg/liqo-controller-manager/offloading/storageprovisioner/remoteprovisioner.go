@@ -191,9 +191,19 @@ var controllerAnnotations = []string{
 	"volume.beta.kubernetes.io/storage-provisioner",
 	"volume.kubernetes.io/storage-provisioner",
 	"volume.kubernetes.io/selected-node",
+	"volume.alpha.kubernetes.io/selected-node",
 	corev1.BetaStorageClassAnnotation,
 }
 
 func filterAnnotations(annotations map[string]string) map[string]string {
 	return maps.Filter(annotations, maps.FilterBlacklist(controllerAnnotations...))
+}
+
+var controllerLabels = []string{
+	consts.VirtualPvcNamespaceLabel,
+	consts.VirtualPvcNameLabel,
+}
+
+func filterLabels(labels map[string]string) map[string]string {
+	return maps.Filter(labels, maps.FilterBlacklist(controllerLabels...))
 }
