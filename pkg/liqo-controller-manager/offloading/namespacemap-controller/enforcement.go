@@ -20,6 +20,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -33,8 +34,39 @@ import (
 	"github.com/liqotech/liqo/pkg/consts"
 	"github.com/liqotech/liqo/pkg/utils"
 	liqoerrors "github.com/liqotech/liqo/pkg/utils/errors"
+	mapsutil "github.com/liqotech/liqo/pkg/utils/maps"
 	"github.com/liqotech/liqo/pkg/utils/resource"
 )
+
+// enforceNamespaceMetadata applies the labels and annotations from the NamespaceMap to the remote namespace,
+// removing the ones previously applied that are no longer present.
+func enforceNamespaceMetadata(namespace *corev1.Namespace, metadata *offloadingv1beta1.RemoteNamespaceMetadata) bool {
+	annotations := namespace.GetAnnotations()
+	if metadata == nil && annotations[consts.LabelsTemplateAnnotationKey] == "" && annotations[consts.AnnotsTemplateAnnotationKey] == "" {
+		return false
+	}
+
+	original := namespace.DeepCopy()
+	var nsLabels, nsAnnots map[string]string
+	if metadata != nil {
+		// Never let user-provided metadata override the keys managed by the controller.
+		nsLabels = mapsutil.Filter(metadata.Labels, mapsutil.FilterBlacklist(consts.RemoteClusterID))
+		nsAnnots = mapsutil.Filter(metadata.Annotations, mapsutil.FilterBlacklist(
+			consts.RemoteNamespaceManagedByAnnotationKey, consts.RemoteNamespaceOriginalNameAnnotationKey,
+			consts.LabelsTemplateAnnotationKey, consts.AnnotsTemplateAnnotationKey))
+	}
+	mapsutil.SmartMergeLabels(namespace, nsLabels)
+	mapsutil.SmartMergeAnnotations(namespace, nsAnnots)
+
+	// Drop the cache annotations when empty, to avoid leaving them behind after metadata removal.
+	for _, key := range []string{consts.LabelsTemplateAnnotationKey, consts.AnnotsTemplateAnnotationKey} {
+		if namespace.Annotations[key] == "" {
+			delete(namespace.Annotations, key)
+		}
+	}
+
+	return !equality.Semantic.DeepEqual(original, namespace)
+}
 
 // createNamespace creates a new namespace associated with a NamespaceMap. It returns whether a possible error
 // could be ignored if previously successful or it refers to an hard failure.
@@ -44,6 +76,12 @@ func (r *NamespaceMapReconciler) createNamespace(ctx context.Context, name, orig
 	origin := nm.Labels[consts.ReplicationOriginLabel]
 	nmID, err := cache.MetaNamespaceKeyFunc(nm)
 	utilruntime.Must(err)
+
+	metadata, hasMetadata := nm.Spec.RemoteNamespaceMetadata[originName]
+	var metadataPtr *offloadingv1beta1.RemoteNamespaceMetadata
+	if hasMetadata {
+		metadataPtr = &metadata
+	}
 
 	var namespace corev1.Namespace
 	err = r.Get(ctx, types.NamespacedName{Name: name}, &namespace)
@@ -66,6 +104,8 @@ func (r *NamespaceMapReconciler) createNamespace(ctx context.Context, name, orig
 			},
 		}
 
+		enforceNamespaceMetadata(&namespace, metadataPtr)
+
 		if err := liqoerrors.IgnoreAlreadyExists(r.Create(ctx, &namespace)); err != nil {
 			return false, fmt.Errorf("failed to create namespace %q: %w", name, err)
 		}
@@ -77,6 +117,14 @@ func (r *NamespaceMapReconciler) createNamespace(ctx context.Context, name, orig
 	if value, ok := namespace.Annotations[consts.RemoteNamespaceManagedByAnnotationKey]; !ok || value != nmID {
 		err := fmt.Errorf("namespace %q already exists and it is not managed by NamespaceMap %q", name, nmID)
 		return false, err
+	}
+
+	// Keep the remote namespace metadata in sync with the NamespaceMap.
+	if enforceNamespaceMetadata(&namespace, metadataPtr) {
+		if err := r.Update(ctx, &namespace); err != nil {
+			return true, fmt.Errorf("failed to update metadata of namespace %q: %w", name, err)
+		}
+		klog.Infof("Namespace %q metadata successfully updated", klog.KObj(&namespace))
 	}
 
 	// Make sure the appropriate role binding is present in the namespace for virtual kubelet operations.

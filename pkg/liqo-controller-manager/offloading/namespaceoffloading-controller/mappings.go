@@ -17,6 +17,7 @@ package nsoffctrl
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -26,13 +27,16 @@ import (
 
 // Removes right entry from one NamespaceMap, if present.
 func removeDesiredMapping(ctx context.Context, c client.Client, localName string, nm *offloadingv1beta1.NamespaceMap) error {
-	if nm.Spec.DesiredMapping == nil {
+	if nm.Spec.DesiredMapping == nil && nm.Spec.RemoteNamespaceMetadata == nil {
 		klog.V(4).Infof("NamespaceMap %q does not contain any entry", nm.GetName())
 		return nil
 	}
-	if _, ok := nm.Spec.DesiredMapping[localName]; ok {
+	_, hasMapping := nm.Spec.DesiredMapping[localName]
+	_, hasMetadata := nm.Spec.RemoteNamespaceMetadata[localName]
+	if hasMapping || hasMetadata {
 		original := nm.DeepCopy()
 		delete(nm.Spec.DesiredMapping, localName)
+		delete(nm.Spec.RemoteNamespaceMetadata, localName)
 		if err := c.Patch(ctx, nm, client.MergeFrom(original)); err != nil {
 			klog.Errorf("Unable to remove entry for namespace %q from NamespaceMap %q: %v", localName, nm.GetName(), err)
 			return err
@@ -58,14 +62,34 @@ func removeDesiredMappings(ctx context.Context, c client.Client, localName strin
 }
 
 // Adds right entry on one NamespaceMap, if it isn't already there.
-func addDesiredMapping(ctx context.Context, c client.Client, localName, remoteName string, nm *offloadingv1beta1.NamespaceMap) error {
+func addDesiredMapping(ctx context.Context, c client.Client, localName, remoteName string,
+	metadata *offloadingv1beta1.RemoteNamespaceMetadata, nm *offloadingv1beta1.NamespaceMap) error {
 	if nm.Spec.DesiredMapping == nil {
 		nm.Spec.DesiredMapping = map[string]string{}
 	}
 
+	original := nm.DeepCopy()
+	changed := false
+
 	if current, ok := nm.Spec.DesiredMapping[localName]; !ok || current != remoteName {
-		original := nm.DeepCopy()
 		nm.Spec.DesiredMapping[localName] = remoteName
+		changed = true
+	}
+
+	if metadata != nil && (len(metadata.Labels) > 0 || len(metadata.Annotations) > 0) {
+		if nm.Spec.RemoteNamespaceMetadata == nil {
+			nm.Spec.RemoteNamespaceMetadata = map[string]offloadingv1beta1.RemoteNamespaceMetadata{}
+		}
+		if current, ok := nm.Spec.RemoteNamespaceMetadata[localName]; !ok || !reflect.DeepEqual(current, *metadata) {
+			nm.Spec.RemoteNamespaceMetadata[localName] = *metadata
+			changed = true
+		}
+	} else if _, ok := nm.Spec.RemoteNamespaceMetadata[localName]; ok {
+		delete(nm.Spec.RemoteNamespaceMetadata, localName)
+		changed = true
+	}
+
+	if changed {
 		if err := c.Patch(ctx, nm, client.MergeFrom(original)); err != nil {
 			klog.Errorf("Unable to add entry for namespace %q to NamespaceMap %q: %v", localName, nm.GetName(), err)
 			return err

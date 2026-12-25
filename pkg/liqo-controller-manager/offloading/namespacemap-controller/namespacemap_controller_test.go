@@ -136,6 +136,81 @@ var _ = Describe("Enforcement logic", func() {
 					})
 				})
 			})
+
+			Context("remote namespace metadata", func() {
+				BeforeEach(func() {
+					nm.Spec.RemoteNamespaceMetadata = map[string]offloadingv1beta1.RemoteNamespaceMetadata{
+						"namespace": {
+							Labels:      map[string]string{"example.com/tenant": "team-alpha", liqoconst.RemoteClusterID: "spoofed"},
+							Annotations: map[string]string{"example.com/created-by": "user@example.com", liqoconst.RemoteNamespaceManagedByAnnotationKey: "spoofed"},
+						},
+					}
+				})
+
+				When("the namespace does not yet exist", func() {
+					It("should succeed", func() { Expect(err).ToNot(HaveOccurred()) })
+					It("should apply the metadata to the remote namespace", func() {
+						var namespace corev1.Namespace
+						Expect(reconciler.Get(ctx, types.NamespacedName{Name: "namespace-remote"}, &namespace)).To(Succeed())
+						Expect(namespace.GetLabels()).To(HaveKeyWithValue("example.com/tenant", "team-alpha"))
+						Expect(namespace.GetLabels()).To(HaveKeyWithValue(liqoconst.RemoteClusterID, "origin"))
+						Expect(namespace.GetAnnotations()).To(HaveKeyWithValue("example.com/created-by", "user@example.com"))
+						Expect(namespace.GetAnnotations()).To(HaveKeyWithValue(liqoconst.RemoteNamespaceManagedByAnnotationKey, "tenant-namespace/name"))
+						Expect(namespace.GetAnnotations()).To(HaveKeyWithValue(liqoconst.RemoteNamespaceOriginalNameAnnotationKey, "namespace"))
+					})
+				})
+
+				When("the namespace already exists and it is managed by the NamespaceMap", func() {
+					BeforeEach(func() {
+						namespace := corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "namespace-remote",
+							Annotations: map[string]string{
+								liqoconst.RemoteNamespaceManagedByAnnotationKey:    "tenant-namespace/name",
+								liqoconst.RemoteNamespaceOriginalNameAnnotationKey: "namespace",
+							},
+							Labels: map[string]string{liqoconst.RemoteClusterID: "origin"},
+						}}
+						clientBuilder.WithObjects(&namespace)
+					})
+
+					It("should succeed", func() { Expect(err).ToNot(HaveOccurred()) })
+					It("should apply the metadata to the remote namespace", func() {
+						var namespace corev1.Namespace
+						Expect(reconciler.Get(ctx, types.NamespacedName{Name: "namespace-remote"}, &namespace)).To(Succeed())
+						Expect(namespace.GetLabels()).To(HaveKeyWithValue("example.com/tenant", "team-alpha"))
+						Expect(namespace.GetAnnotations()).To(HaveKeyWithValue("example.com/created-by", "user@example.com"))
+					})
+				})
+
+				When("the metadata is removed from the NamespaceMap", func() {
+					BeforeEach(func() {
+						namespace := corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "namespace-remote",
+							Annotations: map[string]string{
+								liqoconst.RemoteNamespaceManagedByAnnotationKey:    "tenant-namespace/name",
+								liqoconst.RemoteNamespaceOriginalNameAnnotationKey: "namespace",
+								liqoconst.AnnotsTemplateAnnotationKey:              "example.com/created-by,",
+								liqoconst.LabelsTemplateAnnotationKey:              "example.com/tenant,",
+							},
+							Labels: map[string]string{
+								liqoconst.RemoteClusterID: "origin",
+								"example.com/tenant":      "team-alpha",
+							},
+						}}
+						clientBuilder.WithObjects(&namespace)
+						nm.Spec.RemoteNamespaceMetadata = nil
+					})
+
+					It("should succeed", func() { Expect(err).ToNot(HaveOccurred()) })
+					It("should remove the previously applied metadata", func() {
+						var namespace corev1.Namespace
+						Expect(reconciler.Get(ctx, types.NamespacedName{Name: "namespace-remote"}, &namespace)).To(Succeed())
+						Expect(namespace.GetLabels()).ToNot(HaveKey("example.com/tenant"))
+						Expect(namespace.GetLabels()).To(HaveKeyWithValue(liqoconst.RemoteClusterID, "origin"))
+						Expect(namespace.GetAnnotations()).ToNot(HaveKey("example.com/created-by"))
+						Expect(namespace.GetAnnotations()).ToNot(HaveKey(liqoconst.AnnotsTemplateAnnotationKey))
+						Expect(namespace.GetAnnotations()).ToNot(HaveKey(liqoconst.LabelsTemplateAnnotationKey))
+					})
+				})
+			})
 		})
 
 		Context("multiple creations", func() {

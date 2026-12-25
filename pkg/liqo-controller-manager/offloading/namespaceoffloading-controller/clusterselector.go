@@ -62,7 +62,8 @@ func (r *NamespaceOffloadingReconciler) enforceClusterSelector(ctx context.Conte
 		nm := clusterIDToNsMap[string(virtualNodes.Items[i].Spec.ClusterID)]
 
 		if match {
-			if err = addDesiredMapping(ctx, r.Client, nsoff.Namespace, r.remoteNamespaceName(nsoff), nm); err != nil {
+			if err = addDesiredMapping(ctx, r.Client, nsoff.Namespace, r.remoteNamespaceName(nsoff),
+				nsoff.Spec.RemoteNamespaceMetadata, nm); err != nil {
 				errs = append(errs, fmt.Errorf("adding namespace %q to NamespaceMap %s: %w", nsoff.Namespace, nm.Name, err))
 			}
 		} else {

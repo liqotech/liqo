@@ -46,6 +46,10 @@ type NamespaceMapSpec struct {
 	// of the map represents the localNamespaceName[key]-remoteNamespaceName[value] association. When a new entry is
 	// created the NamespaceMap Controller tries to create the associated remote namespace.
 	DesiredMapping map[string]string `json:"desiredMapping,omitempty"`
+
+	// RemoteNamespaceMetadata maps each local namespace name (key) to the metadata to be applied to the
+	// corresponding remote namespace.
+	RemoteNamespaceMetadata map[string]RemoteNamespaceMetadata `json:"remoteNamespaceMetadata,omitempty"`
 }
 
 // NamespaceMapStatus defines the observed state of NamespaceMap.
