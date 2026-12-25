@@ -20,6 +20,7 @@ import (
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/sig-storage-lib-external-provisioner/v7/controller"
@@ -100,21 +101,19 @@ func (p *liqoLocalStorageProvisioner) provisionLocalPVC(ctx context.Context,
 // with the ones coming from the virtualPVC.
 // i.e. the PVC spec is the copy of the virtual one, but the storage class is the one set in the
 // storage provisioner or the one previously set in the PVC (since it is a read-only field). The
-// real volumeName is preserved too.
+// real volumeName is preserved too. Labels and annotations are inherited from the virtual PVC,
+// filtering out the controller-managed keys, which are enforced afterwards.
 func (p *liqoLocalStorageProvisioner) mutateLocalRealPVC(virtualPvc, realPvc *v1.PersistentVolumeClaim,
 	selectedNode *v1.Node) error {
-	if realPvc.ObjectMeta.Annotations == nil {
-		realPvc.ObjectMeta.Annotations = map[string]string{}
-	}
-	// required if the real storage class is wait for first consumer
-	realPvc.ObjectMeta.Annotations["volume.kubernetes.io/selected-node"] = selectedNode.Name
-	realPvc.ObjectMeta.Annotations["volume.alpha.kubernetes.io/selected-node"] = selectedNode.Name
+	realPvc.Labels = labels.Merge(realPvc.GetLabels(), filterLabels(virtualPvc.GetLabels()))
+	realPvc.Annotations = labels.Merge(realPvc.GetAnnotations(), filterAnnotations(virtualPvc.GetAnnotations()))
 
-	if realPvc.ObjectMeta.Labels == nil {
-		realPvc.ObjectMeta.Labels = map[string]string{}
-	}
-	realPvc.ObjectMeta.Labels[consts.VirtualPvcNamespaceLabel] = virtualPvc.GetNamespace()
-	realPvc.ObjectMeta.Labels[consts.VirtualPvcNameLabel] = virtualPvc.GetName()
+	// required if the real storage class is wait for first consumer
+	realPvc.Annotations["volume.kubernetes.io/selected-node"] = selectedNode.Name
+	realPvc.Annotations["volume.alpha.kubernetes.io/selected-node"] = selectedNode.Name
+
+	realPvc.Labels[consts.VirtualPvcNamespaceLabel] = virtualPvc.GetNamespace()
+	realPvc.Labels[consts.VirtualPvcNameLabel] = virtualPvc.GetName()
 
 	storageClassName := realPvc.Spec.StorageClassName
 	if p.localRealStorageClass != "" {

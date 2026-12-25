@@ -152,6 +152,9 @@ var _ = Describe("Test Storage Provisioner", func() {
 			localRealStorageClassName string
 			pvName                    string
 			realPvName                string
+			expectedLabels            map[string]string
+			expectedAnnotations       map[string]string
+			unexpectedAnnotations     []string
 		}
 
 		DescribeTable("provision a real PVC",
@@ -203,6 +206,15 @@ var _ = Describe("Test Storage Provisioner", func() {
 				Expect(realPvc.Labels).To(HaveKey(liqoconst.VirtualPvcNameLabel))
 				Expect(realPvc.Labels[liqoconst.VirtualPvcNamespaceLabel]).To(Equal(c.pvc.GetNamespace()))
 				Expect(realPvc.Labels[liqoconst.VirtualPvcNameLabel]).To(Equal(c.pvc.GetName()))
+				for k, v := range c.expectedLabels {
+					Expect(realPvc.Labels).To(HaveKeyWithValue(k, v))
+				}
+				for k, v := range c.expectedAnnotations {
+					Expect(realPvc.Annotations).To(HaveKeyWithValue(k, v))
+				}
+				for _, k := range c.unexpectedAnnotations {
+					Expect(realPvc.Annotations).ToNot(HaveKey(k))
+				}
 
 				By("second attempt with no real pvc provisioned")
 				pv, state, err = provisioner.provisionLocalPVC(ctx, forgeOpts())
@@ -253,6 +265,47 @@ var _ = Describe("Test Storage Provisioner", func() {
 				localRealStorageClassName: "other-class",
 				pvName:                    "pv-name-2",
 				realPvName:                "real-pv-name-2",
+			}),
+
+			Entry("inherit labels and annotations", provisionRealTestcase{
+				pvc: func() *corev1.PersistentVolumeClaim {
+					pvc := forgePVC("test-real-3", "default")
+					pvc.Labels = map[string]string{
+						"app.kubernetes.io/name":           "my-app",
+						liqoconst.VirtualPvcNameLabel:      "wrong-name",
+						liqoconst.VirtualPvcNamespaceLabel: "wrong-namespace",
+					}
+					pvc.Annotations = map[string]string{
+						"example.com/foo":                               "bar",
+						"pv.kubernetes.io/bind-completed":               "yes",
+						"pv.kubernetes.io/bound-by-controller":          "yes",
+						"volume.beta.kubernetes.io/storage-provisioner": "other-provisioner",
+						"volume.kubernetes.io/storage-provisioner":      "other-provisioner",
+						"volume.kubernetes.io/selected-node":            "other-node",
+						"volume.alpha.kubernetes.io/selected-node":      "other-node",
+						corev1.BetaStorageClassAnnotation:               "other-class",
+					}
+					return pvc
+				}(),
+				node:                      forgeNode("test-3", false),
+				localRealStorageClassName: "",
+				pvName:                    "pv-name-3",
+				realPvName:                "real-pv-name-3",
+				expectedLabels: map[string]string{
+					"app.kubernetes.io/name": "my-app",
+				},
+				expectedAnnotations: map[string]string{
+					"example.com/foo":                          "bar",
+					"volume.kubernetes.io/selected-node":       "test-3",
+					"volume.alpha.kubernetes.io/selected-node": "test-3",
+				},
+				unexpectedAnnotations: []string{
+					"pv.kubernetes.io/bind-completed",
+					"pv.kubernetes.io/bound-by-controller",
+					"volume.beta.kubernetes.io/storage-provisioner",
+					"volume.kubernetes.io/storage-provisioner",
+					corev1.BetaStorageClassAnnotation,
+				},
 			}),
 		)
 
