@@ -108,6 +108,16 @@ func (i *IPAM) Allocate(name string) (net.IP, error) {
 	return nil, fmt.Errorf("no more IP available")
 }
 
+// Release frees the IP allocated to the given name, if any.
+func (i *IPAM) Release(name string) {
+	i.allocatedMutex.Lock()
+	defer i.allocatedMutex.Unlock()
+	if ip, ok := i.allocated[name]; ok {
+		delete(i.allocated, name)
+		delete(i.allocatedReverse, ip)
+	}
+}
+
 func add(ip net.IP, n uint) net.IP {
 	ip = ip.To4()
 	if ip == nil {

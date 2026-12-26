@@ -83,6 +83,10 @@ func (r *NodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res c
 			return ctrl.Result{}, fmt.Errorf("unable to delete InternalNode %v: %w", req.Name, err)
 		}
 
+		if ipam, ipamErr := fabricipam.Get(ctx, r.Client); ipamErr == nil {
+			ipam.Release(internalNode.GetName())
+		}
+
 		return ctrl.Result{}, nil
 	}
 
