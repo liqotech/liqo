@@ -80,6 +80,15 @@ var _ = Describe("Webhook Cache", func() {
 		})
 	})
 
+	Describe("Cache refresher runnable", func() {
+		It("should not require leader election, so every webhook replica fills its cache", func() {
+			refresher := spValidator.CacheRefresher(time.Minute)
+			leaderElectionRunnable, ok := refresher.(interface{ NeedLeaderElection() bool })
+			Expect(ok).To(BeTrue())
+			Expect(leaderElectionRunnable.NeedLeaderElection()).To(BeFalse())
+		})
+	})
+
 	Describe("Align existing ShadowPod", func() {
 		JustBeforeEach(func() {
 			peering.alignExistingShadowPods(spList)
