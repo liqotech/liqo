@@ -323,10 +323,19 @@ func forgeRouteConfigurationExtCIDRRoutes(internalnode *networkingv1beta1.Intern
 	}
 }
 func forgeRouteConfigurationExtCIDRRoutesIP(internalnode *networkingv1beta1.InternalNode, ips []ipamv1alpha1.IP) []networkingv1beta1.Route {
-	routes := []networkingv1beta1.Route{}
+	routes := make([]networkingv1beta1.Route, 0, len(ips))
+	seen := make(map[string]struct{}, len(ips))
 	for i := range ips {
+		ipStr := ips[i].Spec.IP.String()
+		if ipStr == "" {
+			continue
+		}
+		if _, dup := seen[ipStr]; dup {
+			continue
+		}
+		seen[ipStr] = struct{}{}
 		routes = append(routes, networkingv1beta1.Route{
-			Dst: ptr.To(networkingv1beta1.CIDR(fmt.Sprintf("%s/32", ips[i].Spec.IP.String()))),
+			Dst: ptr.To(networkingv1beta1.CIDR(fmt.Sprintf("%s/32", ipStr))),
 			Dev: ptr.To(internalnode.Spec.Interface.Gateway.Name),
 			Gw:  ptr.To(internalnode.Spec.Interface.Node.IP),
 		})
