@@ -31,7 +31,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
@@ -169,7 +168,7 @@ func main() {
 	spv := shadowpodswh.NewValidator(mgr.GetClient(), *enableResourceValidation)
 
 	if *enableResourceValidation {
-		if err := mgr.Add(manager.RunnableFunc(spv.CacheRefresher(*refreshInterval))); err != nil {
+		if err := mgr.Add(spv.CacheRefresher(*refreshInterval)); err != nil {
 			klog.Errorf("Unable to add the resource validator cache refresher to the manager: %v", err)
 			os.Exit(1)
 		}
