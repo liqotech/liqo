@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/klog/v2"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	offloadingv1beta1 "github.com/liqotech/liqo/apis/offloading/v1beta1"
 	"github.com/liqotech/liqo/pkg/utils/getters"
@@ -38,12 +39,33 @@ type peeringCache struct {
  * PeeringCache methods
  */
 
-// CacheRefresher is a wrapper function that receives a ShadowPodValidator
-// and starts a PollImmediateInfinite timer to periodically refresh the cache.
-func (spv *Validator) CacheRefresher(interval time.Duration) func(ctx context.Context) error {
-	return func(ctx context.Context) error {
-		return wait.PollImmediateInfiniteWithContext(ctx, interval, spv.refreshCache)
-	}
+// cacheRefresher periodically refreshes the resource validator cache.
+//
+// It must run on every webhook replica, not only on the leader: the webhook
+// server answers admission requests on all replicas, and a replica whose
+// cache was never filled rejects every ShadowPod as "initialization in
+// progress". Wrapping the refresh loop in a plain manager.RunnableFunc would
+// make it leader-only, since RunnableFunc requires leader election.
+type cacheRefresher struct {
+	validator *Validator
+	interval  time.Duration
+}
+
+// Start starts a PollImmediateInfinite timer to periodically refresh the cache.
+func (r cacheRefresher) Start(ctx context.Context) error {
+	return wait.PollImmediateInfiniteWithContext(ctx, r.interval, r.validator.refreshCache)
+}
+
+// NeedLeaderElection reports that the cache refresher runs on every replica,
+// so that each of them can answer ShadowPod admission requests.
+func (r cacheRefresher) NeedLeaderElection() bool {
+	return false
+}
+
+// CacheRefresher returns the runnable that periodically refreshes the
+// resource validator cache on every webhook replica.
+func (spv *Validator) CacheRefresher(interval time.Duration) manager.Runnable {
+	return cacheRefresher{validator: spv, interval: interval}
 }
 
 func (spv *Validator) initializeCache(ctx context.Context) (err error) {
