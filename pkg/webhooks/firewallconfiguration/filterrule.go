@@ -50,8 +50,8 @@ func checkFilterRule(r *firewallapi.FilterRule) error {
 }
 
 func checkFilterRuleTCPMssClamp(r *firewallapi.FilterRule) error {
-	for i := range r.Match {
-		if r.Match[i].Proto.Value == firewallapi.L4ProtoTCP && r.Match[i].Op == firewallapi.MatchOperationEq {
+	for _, match := range r.Match {
+		if match.Proto != nil && match.Proto.Value == firewallapi.L4ProtoTCP && match.Op == firewallapi.MatchOperationEq {
 			return nil
 		}
 	}
