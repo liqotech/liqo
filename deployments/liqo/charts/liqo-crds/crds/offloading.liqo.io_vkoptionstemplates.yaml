@@ -66,6 +66,12 @@ spec:
                       description: Group is the API group of the custom resource (e.g.,
                         "example.io").
                       type: string
+                    optional:
+                      default: false
+                      description: |-
+                        Optional allows namespace reflection to start without waiting for this GVR's caches to sync.
+                        Unavailable or forbidden reads are retried independently; permissions are unchanged.
+                      type: boolean
                     resource:
                       description: Resource is the plural resource name of the custom
                         resource (e.g., "widgets").
